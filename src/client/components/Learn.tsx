@@ -17,6 +17,7 @@ import { MicIcon } from "../lib/jp";
 import { usePrefs } from "../lib/prefs";
 import { sttSupported } from "../lib/speech";
 import { useMic } from "../lib/useMic";
+import { useProactive } from "../lib/useProactive";
 import { QuizCard } from "./tools/QuizCard";
 import { ProbeResult, SessionSummary, TaskBar, TodayPlan } from "./tools/FlowCards";
 import { AskOpen, PlayAudio, SpeakTask, WriteTask } from "./tools/TaskCards";
@@ -97,6 +98,7 @@ function ChatSession({ session, needs_opening, page, onExtra }: Loaded & { onExt
     ),
   });
   const runtime = useAISDKRuntime(chat);
+  useProactive(chat as any, session.id, session.ended);
   const [sessions, setSessions] = useState(() => new Map([...page.sessions, session].map((s) => [s.id, s])));
   const [before, setBefore] = useState(page.next_before);
   const [loadingOlder, setLoadingOlder] = useState(false);

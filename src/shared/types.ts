@@ -190,6 +190,10 @@ export interface SessionPlan {
 // ---------- conversation control ----------
 /** hidden user turn that makes the AI open the session (docs/03 §5.1) */
 export const START_TOKEN = "⟨開始⟩";
+/** proactive guidance (docs/01 §4.8): the student went quiet / came back */
+export const NUDGE_TOKEN = "⟨學生沒回應⟩";
+export const RETURN_TOKEN = "⟨學生回來了⟩";
+export const PROACTIVE = { idleMs: 60_000, maxNudges: 2, awayMs: 10 * 60_000 } as const;
 /** control turns start with ⟨ — never shown, never turned into Q&A cards */
 export const isControlText = (text: string) => text.startsWith("⟨");
 /** tools the student answers in the UI; at most one per turn (CLAUDE.md) */

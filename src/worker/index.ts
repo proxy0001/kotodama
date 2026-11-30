@@ -123,7 +123,7 @@ app.get("/api/thread", async (c) => {
       ).results.map(publicSession)
     : [];
   return c.json({
-    messages: rows.map((r) => ({ id: r.id, role: r.role, parts: r.parts, metadata: { session_id: r.session_id, seq: r.seq } })),
+    messages: rows.map((r) => ({ id: r.id, role: r.role, parts: r.parts, metadata: { session_id: r.session_id, seq: r.seq, at: r.created_at } })),
     sessions,
     next_before: rows.length === limit ? rows[0].seq : null,
   });

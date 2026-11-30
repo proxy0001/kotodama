@@ -151,7 +151,7 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
       stream: result.stream,
       originalMessages: realMsgs,
       generateMessageId: uid,
-      messageMetadata: () => ({ session_id: session.id }),
+      messageMetadata: () => ({ session_id: session.id, at: Date.now() }),
       sendReasoning: false,
       sendSources: false,
       onError: (err) => {
