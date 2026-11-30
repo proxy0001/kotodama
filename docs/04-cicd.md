@@ -21,7 +21,7 @@ jobs:
   check:
     steps:
       - checkout
-      - pnpm/action-setup + setup-node (cache pnpm)
+      - actions/checkout@v7 · pnpm/action-setup@v6 · actions/setup-node@v7（cache pnpm）
       - pnpm install --frozen-lockfile
       - pnpm typecheck && pnpm test && pnpm build
 ```
@@ -36,6 +36,8 @@ deploy job：
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 ```
+
+Actions 版本：三個 action 都用 Node 24 執行（GitHub 已淘汰 Node 20 的 action runtime，2026-11-30 升級）。build 用的 Node 也是 24（`node-version: 24`，與本機一致）。
 
 部署開關：repo **Variables** 設 `DEPLOY_ENABLED=true` 後，push main 才會部署（Cloudflare 設定好之前只跑檢查）。選用 `APP_URL` 讓部署後做 health check。
 
