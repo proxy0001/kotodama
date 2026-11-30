@@ -12,8 +12,7 @@
     {
       "binding": "DB",
       "database_name": "jlpt",
-      // replace with the id printed by `wrangler d1 create jlpt`
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "931717d8-d861-4f9f-bd54-e383e583296e",
       "migrations_dir": "migrations"
     }
   ],
