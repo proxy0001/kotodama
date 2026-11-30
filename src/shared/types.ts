@@ -1,0 +1,176 @@
+import { z } from "zod";
+
+export type ItemType = "kana" | "kanji" | "vocab" | "grammar";
+
+export interface Item {
+  id: string;
+  type: ItemType;
+  unit: string | null;
+  jp: string;
+  reading: string;
+  meaning: string;
+  data?: Record<string, unknown>;
+  ord: number;
+}
+
+export interface Unit {
+  id: string;
+  ord: number;
+  title: string;
+  description: string;
+}
+
+/** 沈伯洋分類：作答時自評的把握度 */
+export const CONFIDENCES = ["sure", "inferred", "guess", "unknown"] as const;
+export type Confidence = (typeof CONFIDENCES)[number];
+
+/** 對錯 × 把握度 → 結果 */
+export type Outcome = "known" | "inferred" | "guessed" | "confident_wrong" | "wrong" | "unknown";
+
+export const SKILLS = ["kana", "moji", "goi", "bunpou", "dokkai", "choukai", "speak", "write"] as const;
+export type Skill = (typeof SKILLS)[number];
+
+export const FORMATS = [
+  "K0", // 假名
+  "V1", // 漢字讀法
+  "V2", // 表記
+  "V3", // 文脈規定
+  "V4", // 同義改寫
+  "G1", // 文法形式
+  "G2", // 句子重組（★）
+  "G3", // 文章文法
+  "R1", // 短文理解
+  "R2", // 資訊檢索
+  "L1", // 課題/重點理解
+  "L3", // 發話表現
+  "L4", // 即時應答
+] as const;
+export type Format = (typeof FORMATS)[number];
+
+export const FORMAT_SKILL: Record<Format | "S1" | "W1", Skill> = {
+  K0: "kana",
+  V1: "moji",
+  V2: "moji",
+  V3: "goi",
+  V4: "goi",
+  G1: "bunpou",
+  G2: "bunpou",
+  G3: "bunpou",
+  R1: "dokkai",
+  R2: "dokkai",
+  L1: "choukai",
+  L3: "choukai",
+  L4: "choukai",
+  S1: "speak",
+  W1: "write",
+};
+
+export const SKILL_LABEL: Record<Skill, string> = {
+  kana: "假名",
+  moji: "文字",
+  goi: "語彙",
+  bunpou: "文法",
+  dokkai: "讀解",
+  choukai: "聽解",
+  speak: "口說",
+  write: "書寫",
+};
+
+export const OUTCOME_LABEL: Record<Outcome, string> = {
+  known: "會了",
+  inferred: "推論對",
+  guessed: "猜對",
+  confident_wrong: "自信答錯",
+  wrong: "答錯",
+  unknown: "不知道",
+};
+
+/** 一段日文，可附讀音（振假名）與底線（題目焦點） */
+export const segSchema = z.object({
+  t: z.string().describe("text"),
+  r: z.string().optional().describe("hiragana reading for kanji in t (furigana); omit for kana"),
+  u: z.boolean().optional().describe("underline this segment (question focus)"),
+});
+export type Seg = z.infer<typeof segSchema>;
+
+export const exampleSchema = z.object({
+  jp: z.array(segSchema).describe("example sentence as segments with furigana"),
+  zh: z.string().describe("Traditional Chinese translation"),
+});
+export type Example = z.infer<typeof exampleSchema>;
+
+export const quizInputSchema = z.object({
+  format: z.enum(FORMATS),
+  purpose: z.enum(["probe", "check", "recall", "review"]).describe(
+    "probe=試探題(before teaching); check=教完後的確認題; recall=間隔重複突然考你; review=卡片複習",
+  ),
+  item_ids: z.array(z.string()).min(1).max(3).describe("curriculum item ids this question tests"),
+  instruction_zh: z.string().describe("一句話題目指示，例如「選出劃線字的讀音」"),
+  passage: z.array(segSchema).optional().describe("reading passage / notice (R1, R2, G3)"),
+  audio_jp: z
+    .string()
+    .optional()
+    .describe("Japanese text to be played by TTS for listening formats (L*). Use 「A：」「B：」 for speakers. Not shown by default."),
+  stem: z.array(segSchema).describe("the question sentence. For G1/V3 use 「＿＿」 for the blank. For G2 use 「＿＿ ＿＿ ★ ＿＿」"),
+  choices: z.array(z.string()).min(3).max(4).describe("options. For G2 these are the 4 blocks to arrange"),
+  answer_index: z.number().int().min(0).max(3).describe("index of the correct choice. For G2: index of the block at the ★ position"),
+  answer_order: z.array(z.number().int()).optional().describe("G2 only: correct order of the block indexes"),
+  explanation_zh: z.string().describe("one-line explanation, shown only after answering (check/recall/review)"),
+});
+export type QuizInput = z.infer<typeof quizInputSchema>;
+
+export const quizResultSchema = z.object({
+  choice: z.number().int().nullable(),
+  order: z.array(z.number().int()).optional(),
+  confidence: z.enum(CONFIDENCES),
+  latency_ms: z.number().optional(),
+});
+export type QuizResult = z.infer<typeof quizResultSchema>;
+
+export const speakInputSchema = z.object({
+  item_ids: z.array(z.string()).min(1).max(3),
+  prompt_zh: z.string().describe("what to say / situation, in Chinese"),
+  target: z.array(segSchema).describe("model answer sentence with furigana"),
+  mode: z.enum(["shadow", "respond"]).describe("shadow=跟讀 target; respond=依情境自己說"),
+});
+export type SpeakInput = z.infer<typeof speakInputSchema>;
+
+export const writeInputSchema = z.object({
+  item_ids: z.array(z.string()).min(1).max(3),
+  prompt_zh: z.string().describe("e.g. 「用平假名寫出：學生」"),
+  accept: z.array(z.string()).min(1).describe("acceptable answers (kana or kanji)"),
+});
+export type WriteInput = z.infer<typeof writeInputSchema>;
+
+/** Result the server hands back to the model (and UI) after grading */
+export interface GradedResult {
+  correct: boolean;
+  outcome: Outcome;
+  correct_answer: string;
+  your_answer: string;
+  needs_teaching: boolean;
+  tasks_remaining: { item_id: string; label: string }[];
+  note?: string;
+}
+
+export interface SessionPlan {
+  date: string;
+  mode: "normal" | "kana_placement" | "cards_review";
+  probe: { item_id: string; format: Format; reason: "due" | "weak" | "new" | "scope" }[];
+  recall: { item_id: string; format: Format }[];
+  focus_unit: string | null;
+  minutes: number;
+}
+
+export interface CardRow {
+  id: string;
+  kind: "question" | "concept" | "qa";
+  session_id: string;
+  title: string;
+  skill: Skill | null;
+  item_ids: string[];
+  last_outcome: Outcome | null;
+  front: unknown;
+  back: unknown;
+  created_at: number;
+}

@@ -1,0 +1,110 @@
+{
+  "source": "JLPT Official Guidebook 表6（試験科目別大問の構成）+ 本專案出題規格",
+  "sections": [
+    {
+      "id": "bp.moji",
+      "title": "言語知識（文字・語彙）",
+      "summary": "漢字讀寫與詞彙用法。正式考試 20 分。",
+      "formats": [
+        {"id":"V1","title":"漢字讀法","can_do":"能讀出 N5 漢字詞的讀音","item_types":["kanji","vocab"],
+         "stem":"一句自然短句，目標漢字詞加底線(u)，其他漢字附振假名(r)。","answer":"正確的平假名讀音",
+         "distractors":["長音有無（こうえん/こえん）","促音有無（がっこう/がこう）","濁音/清音（でんわ/てんわ）","音讀/訓讀混用"],
+         "traps":["trap.long-vowel","trap.sokuon","trap.dakuten"]},
+        {"id":"V2","title":"表記","can_do":"能把平假名詞寫成正確的漢字/片假名","item_types":["kanji","vocab"],
+         "stem":"目標詞以平假名加底線，選出漢字或片假名寫法。","answer":"正確寫法",
+         "distractors":["形近漢字（休/体、右/石）","同音不同字","片假名形近（シ/ツ、ソ/ン）"],
+         "traps":["trap.lookalike-kanji","trap.lookalike-kana"]},
+        {"id":"V3","title":"文脈規定","can_do":"能依前後文選出合適的詞","item_types":["vocab"],
+         "stem":"句中挖空 ＿＿，提供情境線索。","answer":"語意與搭配都正確的詞",
+         "distractors":["同詞性但語意不合","常見搭配錯誤（かぜを ひく vs とる）","量詞錯置"],
+         "traps":["trap.collocation","trap.counter"]},
+        {"id":"V4","title":"言い換え類義","can_do":"能理解意思相近的說法","item_types":["vocab"],
+         "stem":"一句話加底線部分，選出意思最接近的另一句。","answer":"同義改寫句",
+         "distractors":["反義","部分相同但關鍵詞不同","時間/人物對調"],
+         "traps":["trap.antonym"]}
+      ]
+    },
+    {
+      "id": "bp.bunpou",
+      "title": "言語知識（文法）・讀解",
+      "summary": "句型、助詞、變化與短文理解。正式考試 40 分。",
+      "formats": [
+        {"id":"G1","title":"文法形式判斷","can_do":"能選出符合句子的助詞/句型/變化","item_types":["grammar"],
+         "stem":"單句挖空 ＿＿，答案為助詞或活用形。","answer":"正確形式",
+         "distractors":["易混助詞（に/で、は/が、へ/を）","錯誤活用（たべて/たべって）","時態不符"],
+         "traps":["trap.particle","trap.conjugation","trap.tense"]},
+        {"id":"G2","title":"句子重組（★）","can_do":"能把詞塊組成正確句子","item_types":["grammar"],
+         "stem":"句子中 ＿＿ ＿＿ ★ ＿＿ 四格，choices 為 4 個詞塊；answer_index 為★位置的詞塊，answer_order 為正確順序。","answer":"★ 位置的詞塊",
+         "distractors":["詞塊本身都正確，考語序：修飾在前、助詞跟隨名詞、動詞在句末"],
+         "traps":["trap.word-order"]},
+        {"id":"G3","title":"文章文法","can_do":"能依短文脈絡選出連接詞/文末形式","item_types":["grammar"],
+         "stem":"3–5 句短文(passage)，其中一處 ＿＿，stem 寫出該句。","answer":"符合上下文的形式",
+         "distractors":["連接詞方向相反（でも/それから）","敬體常體混用"],
+         "traps":["trap.connector"]},
+        {"id":"R1","title":"內容理解（短文）","can_do":"能讀懂 80 字左右生活短文並抓重點","item_types":["grammar","vocab"],
+         "stem":"passage 為留言/日記/通知；stem 為問題。","answer":"文中明示的資訊",
+         "distractors":["文中提到但不是答案的資訊","時間/地點替換"],
+         "traps":["trap.detail-swap"]},
+        {"id":"R2","title":"資訊檢索","can_do":"能從廣告、時刻表找到需要的資訊","item_types":["vocab"],
+         "stem":"passage 為表格式資訊（以 ｜ 分隔），stem 為條件問題。","answer":"符合全部條件的選項",
+         "distractors":["只符合部分條件"],
+         "traps":["trap.partial-match"]}
+      ]
+    },
+    {
+      "id": "bp.choukai",
+      "title": "聽解",
+      "summary": "慢速日常對話的聽取。正式考試 30 分。",
+      "formats": [
+        {"id":"L1","title":"課題理解／重點理解","can_do":"能聽懂對話並判斷接下來要做什麼／關鍵資訊","item_types":["vocab","grammar"],
+         "stem":"audio_jp 為 2–4 輪 A/B 對話（不顯示）；stem 為問題。","answer":"對話中最後確定的資訊",
+         "distractors":["對話中先提到後被否定的選項","數字/時間相近"],
+         "traps":["trap.changed-mind","trap.number"]},
+        {"id":"L3","title":"發話表現","can_do":"能在情境中選出合適的說法","item_types":["grammar"],
+         "stem":"stem 描述情境（中文可），choices 為三個日文說法，audio_jp 唸出三個選項。","answer":"情境合適的說法",
+         "distractors":["文法對但場合不對（ませんか vs ましょう）","授受方向錯"],
+         "traps":["trap.situation"]},
+        {"id":"L4","title":"即時應答","can_do":"能對一句話做出合適回應","item_types":["vocab","grammar"],
+         "stem":"audio_jp 為一句話；choices 為三個回應。","answer":"自然的回應",
+         "distractors":["重複對方的詞但答非所問","時態不對"],
+         "traps":["trap.echo"]}
+      ]
+    },
+    {
+      "id": "bp.extend",
+      "title": "延伸（說・寫）",
+      "summary": "正式考試不考，但用來加深記憶：開口說、動手寫。",
+      "formats": [
+        {"id":"K0","title":"假名辨識","can_do":"看到假名能立刻唸出","item_types":["kana"],
+         "stem":"stem 為一個假名(u)，choices 為四個羅馬拼音或四個假名。","answer":"正確讀音",
+         "distractors":["形近假名（ぬ/め、わ/ね/れ、シ/ツ）","清濁"],
+         "traps":["trap.lookalike-kana","trap.dakuten"]},
+        {"id":"S1","title":"口說","can_do":"能說出剛學的句子","item_types":["grammar","vocab"],
+         "stem":"用 speak_task：shadow 跟讀或 respond 情境回答。","answer":"target","distractors":[],"traps":[]},
+        {"id":"W1","title":"書寫","can_do":"能打出假名/漢字","item_types":["kana","vocab","kanji"],
+         "stem":"用 write_task。","answer":"accept","distractors":[],"traps":[]}
+      ]
+    }
+  ],
+  "traps": {
+    "trap.long-vowel":"長音（おう／えい／ー）有無",
+    "trap.sokuon":"促音っ有無",
+    "trap.dakuten":"濁音、半濁音",
+    "trap.lookalike-kanji":"形近漢字",
+    "trap.lookalike-kana":"形近假名",
+    "trap.collocation":"詞語搭配",
+    "trap.counter":"量詞",
+    "trap.antonym":"反義干擾",
+    "trap.particle":"助詞混淆",
+    "trap.conjugation":"動詞/形容詞變化",
+    "trap.tense":"時態",
+    "trap.word-order":"語序",
+    "trap.connector":"連接詞",
+    "trap.detail-swap":"細節替換",
+    "trap.partial-match":"只符合部分條件",
+    "trap.changed-mind":"對話中改變主意",
+    "trap.number":"數字時間",
+    "trap.situation":"場合用語",
+    "trap.echo":"重複詞答非所問"
+  }
+}

@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #1f3a5f;
+  --color-ink-soft: #3d5a80;
+  --color-shu: #d9481c;
+  --color-paper: #faf8f3;
+  --color-card: #ffffff;
+  --color-line: #e8e2d6;
+  --color-muted: #7a7367;
+  --color-good: #2f7d5b;
+  --color-warn: #c08a1e;
+  --font-sans: "Noto Sans TC", "Noto Sans JP", system-ui, sans-serif;
+  --font-jp: "Noto Sans JP", "Hiragino Sans", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-ink: #c9d8ee;
+    --color-ink-soft: #9fb5d6;
+    --color-paper: #14171c;
+    --color-card: #1d2229;
+    --color-line: #2c333d;
+    --color-muted: #8f97a3;
+    --color-good: #5fbf92;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+.jp {
+  font-family: var(--font-jp);
+}
+ruby rt {
+  font-size: 0.55em;
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.safe-b {
+  padding-bottom: max(env(safe-area-inset-bottom), 8px);
+}
+.safe-t {
+  padding-top: env(safe-area-inset-top);
+}
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-in {
+  animation: slide-in 200ms ease-out both;
+}
+@keyframes pop {
+  50% {
+    transform: scale(1.04);
+  }
+}
+.pop {
+  animation: pop 220ms ease-out;
+}
+@keyframes shake {
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
+}
+.shake {
+  animation: shake 240ms ease-in-out;
+}

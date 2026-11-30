@@ -1,0 +1,9 @@
+ANTHROPIC_API_KEY=sk-ant-...
+SESSION_SECRET=any-long-random-string
+# Google login (leave empty to use the dev passcode instead)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+ALLOWED_EMAILS=you@gmail.com
+# dev-only fallback when Google isn't configured
+APP_PASSCODE=dev
+# CLAUDE_MODEL=mock   # scripted model, no API key needed
