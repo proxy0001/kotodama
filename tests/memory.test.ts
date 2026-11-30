@@ -72,6 +72,12 @@ describe("short-term window", () => {
     expect((stored[1].parts[1] as any).state).toBe("input-available"); // stored copy untouched
   });
 
+  it("a reply that is only provider metadata (custom parts) counts as empty (prod 11/30)", () => {
+    const meta = { seq: 2, id: "m", role: "assistant" as const, parts: [{ type: "step-start" }, { type: "custom", kind: "anthropic.message_start" }] };
+    const w = buildModelWindow([user(1, "⟨繼續引導⟩"), meta], { compact: null, compact_upto: null });
+    expect(w.messages.map((m) => m.id)).toEqual(["u1"]);
+  });
+
   it("empty assistant turns from failed requests never reach the model", () => {
     const w = buildModelWindow([user(1, "hi"), { seq: 2, id: "x", role: "assistant", parts: [] }], { compact: null, compact_upto: null });
     expect(w.messages.map((m) => m.id)).toEqual(["u1"]);

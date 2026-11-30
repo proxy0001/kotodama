@@ -164,7 +164,7 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
         const p = (async () => {
           let reply = finalMessages[finalMessages.length - 1] as any;
           // a stream cut off mid-way (client closed, error) leaves half-generated tool calls — never store those
-          if (reply?.role === "assistant") reply = { ...reply, parts: reply.parts.filter((p: any) => p.state !== "input-streaming") };
+          if (reply?.role === "assistant") reply = { ...reply, parts: reply.parts.filter((p: any) => p.state !== "input-streaming" && p.type !== "custom") };
           if (reply?.role !== "assistant" || !dropEmptyAssistant([reply]).length) return; // failed turn: don't store empty
           // this message may have been sent to the model with its oldest steps folded away — put them back
           const folded = win.trimmed.get(reply.id);

@@ -15,7 +15,7 @@ export function owesQuestion(last: Msg | undefined): boolean {
   if (parts.some((p) => typeof p.type === "string" && HUMAN.has(p.type.slice(5)) && p.state !== "output-available" && p.state !== "output-error")) return false;
   const texts = parts.filter((p) => p.type === "text").map((p) => String(p.text).trim()).filter(Boolean);
   const lastText = texts[texts.length - 1] ?? "";
-  const lastPart = parts.filter((p) => p.type !== "step-start").pop();
+  const lastPart = parts.filter((p) => p.type !== "step-start" && p.type !== "custom").pop(); // custom = provider metadata
   // a turn that ends on a tool (e.g. a teaching card) or on a statement still owes a question
   return !(lastPart?.type === "text" && /[？?]\s*$/.test(lastText));
 }

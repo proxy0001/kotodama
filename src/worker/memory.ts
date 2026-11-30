@@ -12,11 +12,17 @@ export const COMPACT_PREFIX = "⟨稍早的對話摘要⟩";
 
 type Msg = Pick<StoredMessage, "id" | "role" | "parts"> & { seq?: number };
 
+/** provider bookkeeping parts (AI SDK 7 emits `custom` parts such as anthropic.message_start) — not content */
+const isMeta = (p: { type: string }) => p.type === "step-start" || p.type === "custom";
+
+/** strip provider metadata parts: they are never shown, never sent back to the model, never stored */
+export function stripMeta<M extends { parts?: any[] }>(m: M): M {
+  return (m.parts ?? []).some((p: any) => p?.type === "custom") ? { ...m, parts: m.parts!.filter((p: any) => p?.type !== "custom") } : m;
+}
+
 /** a failed turn leaves an assistant message with no content; Claude rejects empty content */
 export function dropEmptyAssistant<M extends { role: string; parts?: { type: string; text?: string }[] }>(messages: M[]): M[] {
-  return messages.filter(
-    (m) => m.role !== "assistant" || (m.parts ?? []).some((p) => p.type !== "step-start" && (p.type !== "text" || !!p.text?.trim())),
-  );
+  return messages.filter((m) => m.role !== "assistant" || (m.parts ?? []).some((p) => !isMeta(p) && (p.type !== "text" || !!p.text?.trim())));
 }
 
 const toolName = (p: any) => (typeof p?.type === "string" && p.type.startsWith("tool-") ? p.type.slice(5) : null);
@@ -143,7 +149,7 @@ function regroup(steps: Step[]): Msg[] {
 export function buildModelWindow(all: Msg[], session: Pick<SessionRow, "compact" | "compact_upto">): ModelWindow {
   let compact = session.compact ?? null;
   let upto = session.compact_upto ?? 0;
-  const steps = stepsOf(dropEmptyAssistant(all));
+  const steps = stepsOf(dropEmptyAssistant(all.map(stripMeta)));
   let recent = steps.filter((s) => s.pos >= upto);
   let newCompact: ModelWindow["newCompact"];
 
