@@ -62,6 +62,24 @@ export function digestMessages(messages: Msg[]): string {
   return lines.join("\n") || "（閒聊）";
 }
 
+/**
+ * Every tool call sent to the model needs a result (Claude rejects the whole request otherwise).
+ * A question the student skipped by just typing in chat — or a call cut off by a failed stream — gets
+ * `{ skipped: true }` in the model's view only; the stored message is untouched.
+ */
+export function closeDangling<M extends Msg>(messages: M[]): M[] {
+  const open = (p: any) => !!toolName(p) && p.state !== "output-available" && p.state !== "output-error";
+  return messages.map((m) => {
+    if (m.role !== "assistant" || !(m.parts ?? []).some(open)) return m;
+    return {
+      ...m,
+      parts: m.parts.map((p: any) =>
+        open(p) ? { ...p, state: "output-available", input: p.input ?? {}, output: { skipped: true, note: "學生沒有作答這題（直接用對話回覆或跳過了）" } } : p,
+      ),
+    };
+  });
+}
+
 export interface ModelWindow {
   /** what goes to the model: [compact summary] + recent steps */
   messages: Msg[];
@@ -141,7 +159,7 @@ export function buildModelWindow(all: Msg[], session: Pick<SessionRow, "compact"
   if (first && first.start > 0) trimmed.set(first.msg.id, (first.msg.parts ?? []).slice(0, first.start));
 
   const head: Msg[] = compact ? [{ id: `compact-${upto}`, role: "user", parts: [{ type: "text", text: `${COMPACT_PREFIX}\n${compact}` }] }] : [];
-  return { messages: [...head, ...regroup(recent)], newCompact, trimmed };
+  return { messages: [...head, ...closeDangling(regroup(recent))], newCompact, trimmed };
 }
 
 /** learning-journal entry for a finished session (docs/02 §2.3) */

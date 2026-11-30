@@ -209,7 +209,7 @@ login_attempts(ip PK, fails, locked_until)     -- 通行碼模式防暴力
    （human tool 的 output）合併進去（題目內容以伺服器為準）
 3. 讀出本次 Session 的訊息 → grading.gradeMessages：判分、寫 attempts、更新 item_states(FSRS)、
    upsert 題目卡；用伺服器判分結果（graded）取代 tool output（第一次判分後凍結）
-4. memory.buildModelWindow：濾掉失敗回合的空訊息 → 本次 Session 超過 40 步就把舊的摺疊成摘要
+4. memory.buildModelWindow：濾掉失敗回合的空訊息、沒作答就被跳過的工具呼叫補上 `{ skipped: true }`（closeDangling，否則 Claude 會拒絕整個請求）→ 本次 Session 超過 40 步就把舊的摺疊成摘要
    （存 sessions.compact，下次沿用）→ 送給模型的 = [摺疊摘要] + 最近的原文
 5. streamText（Vercel AI SDK 7）：instructions = [TEACHER_PROMPT (cache)] + [session context (cache，
    建立 session 時凍結，含長期記憶)]；tools；stopWhen = isStepCount(10)

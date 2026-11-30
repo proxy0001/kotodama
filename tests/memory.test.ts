@@ -61,6 +61,17 @@ describe("short-term window", () => {
     expect([...folded, ...sent.parts]).toEqual(parts); // nothing lost when saving back
   });
 
+  it("a question skipped by typing in chat still gets a result, so Claude accepts the request (prod bug 11/30)", async () => {
+    const { convertToModelMessages } = await import("ai");
+    const stored = [user(1, "⟨開始⟩"), quiz(2, "input-available"), user(3, "來點別的")];
+    const w = buildModelWindow(stored, { compact: null, compact_upto: null });
+    const model = await convertToModelMessages(w.messages as any);
+    const parts = model.flatMap((m: any) => (Array.isArray(m.content) ? m.content : []));
+    expect(parts.filter((c: any) => c.type === "tool-call").map((c: any) => c.toolCallId)).toEqual(["call2"]);
+    expect(parts.filter((c: any) => c.type === "tool-result").map((c: any) => c.toolCallId)).toEqual(["call2"]);
+    expect((stored[1].parts[1] as any).state).toBe("input-available"); // stored copy untouched
+  });
+
   it("empty assistant turns from failed requests never reach the model", () => {
     const w = buildModelWindow([user(1, "hi"), { seq: 2, id: "x", role: "assistant", parts: [] }], { compact: null, compact_upto: null });
     expect(w.messages.map((m) => m.id)).toEqual(["u1"]);
