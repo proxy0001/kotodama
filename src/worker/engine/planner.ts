@@ -24,6 +24,22 @@ const FORMATS_FOR: Record<Item["type"], Format[]> = {
   grammar: ["G1", "G2", "L3", "G3", "R1"],
 };
 
+/** skills worth practising per item type, in rotation order (docs/02 §4.2: not always multiple choice) */
+const SKILLS_FOR: Record<Item["type"], Skill[]> = {
+  kana: ["kana", "choukai", "write", "speak"],
+  kanji: ["moji", "write", "goi"],
+  vocab: ["goi", "choukai", "speak", "write", "moji"],
+  grammar: ["bunpou", "speak", "choukai", "dokkai", "write"],
+};
+
+/** the skill this item has been practised with least (first unseen in rotation order, then round-robin) */
+export function suggestSkill(item: Item, state: ItemState | undefined, prefer?: Skill): Skill {
+  const opts = SKILLS_FOR[item.type];
+  if (prefer && opts.includes(prefer)) return prefer;
+  const seen = new Set(state?.skills_seen ?? []);
+  return opts.find((s) => !seen.has(s)) ?? opts[(state?.reps ?? 0) % opts.length];
+}
+
 /** pick the format whose skill this item has been seen with least */
 export function pickFormat(item: Item, state: ItemState | undefined, preferSkill?: Skill): Format {
   const opts = FORMATS_FOR[item.type];
@@ -64,7 +80,8 @@ export function buildPlan(input: PlanInput): SessionPlan {
   const add = (item: Item, reason: SessionPlan["probe"][number]["reason"], prefer?: Skill) => {
     if (taken.has(item.id) || chosen.length >= probeSize) return;
     taken.add(item.id);
-    chosen.push({ item_id: item.id, format: pickFormat(item, states.get(item.id), prefer), reason });
+    const st = states.get(item.id);
+    chosen.push({ item_id: item.id, format: pickFormat(item, st, prefer), skill: suggestSkill(item, st, prefer), reason });
   };
 
   // ---- cards review: scope only ----
@@ -85,7 +102,9 @@ export function buildPlan(input: PlanInput): SessionPlan {
   if (!kanaSeenAny && startLevel === "auto") {
     const pick = (arr: Item[], n: number) =>
       Array.from({ length: n }, (_, k) => arr[Math.floor(((k + 0.5) * arr.length) / n)]);
-    for (const it of [...pick(hira, 3), ...pick(kata, 2)]) add(it, "new");
+    // vary how kana are checked from the very first meeting: read, hear, write, say
+    const forms: Skill[] = ["kana", "choukai", "write", "kana", "speak"];
+    [...pick(hira, 3), ...pick(kata, 2)].forEach((it, i) => add(it, "new", forms[i]));
     return { date, mode: "kana_placement", probe: chosen, recall: [], focus_unit: "U00", minutes, days_to_exam };
   }
 
@@ -145,7 +164,7 @@ export function buildPlan(input: PlanInput): SessionPlan {
     });
     if (idx >= 0) {
       const it = byId.get(chosen[idx].item_id)!;
-      chosen[idx] = { ...chosen[idx], format: pickFormat(it, states.get(it.id), "choukai") };
+      chosen[idx] = { ...chosen[idx], format: pickFormat(it, states.get(it.id), "choukai"), skill: "choukai" };
     }
   }
 

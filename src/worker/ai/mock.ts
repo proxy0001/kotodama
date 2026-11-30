@@ -2,7 +2,7 @@
 // Walks through one full session: plan → 4 probes → result → teach → check → speak → write → end.
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 
-const HUMAN = new Set(["present_quiz", "speak_task", "write_task"]);
+const HUMAN = new Set(["present_quiz", "speak_task", "write_task", "ask_open"]);
 
 const kanaQ = (id: string, ch: string, choices: string[], ans: number) => ({
   format: "K0",
@@ -75,6 +75,7 @@ function chunks(text: string | null, tool?: { name: string; input: unknown }) {
 function next(prompt: any[]): any[] {
   const toolResults = prompt.flatMap((m) => (m.role === "tool" ? m.content : [])).filter((c: any) => c.type === "tool-result");
   const human = toolResults.filter((r: any) => HUMAN.has(r.toolName)).length;
+  const lastResult = toolResults[toolResults.length - 1];
   const last = prompt[prompt.length - 1];
   const lastTool = last?.role === "tool" ? last.content[last.content.length - 1]?.toolName : null;
 
@@ -85,6 +86,20 @@ function next(prompt: any[]): any[] {
   switch (lastTool) {
     case "show_today_plan":
       return chunks(null, { name: "present_quiz", input: QUIZZES[0] });
+    case "play_audio":
+      return chunks("你聽到哪個假名？", {
+        name: "ask_open",
+        input: { prompt_zh: "剛剛聽到的是哪個假名？用說的或打字都可以", answer_mode: "either", item_ids: ["k.h.や"] },
+      });
+    case "ask_open": {
+      const said = String((lastResult?.output as any)?.value?.text ?? (lastResult?.output as any)?.text ?? "");
+      return chunks(said.includes("や") ? "對！是「や」。" : "是「や」喔。", {
+        name: "log_practice",
+        input: { item_ids: ["k.h.や"], skill: "choukai", result: said.includes("や") ? "correct" : "wrong", prompt_zh: "聽音說出假名", answer: said },
+      });
+    }
+    case "log_practice":
+      return chunks("下一題。", { name: "present_quiz", input: QUIZZES[1] });
     case "show_probe_result":
       return chunks("今天就搞懂「に」表示存在的地點。", {
         name: "show_grammar_card",
@@ -106,7 +121,10 @@ function next(prompt: any[]): any[] {
       return chunks("今天到這裡，去喝杯茶吧 🍵");
   }
   if (HUMAN.has(lastTool)) {
-    if (human < 4) return chunks(human === 2 ? "好，下一題。" : null, { name: "present_quiz", input: QUIZZES[human] });
+    // after the first quiz: listen + answer freely (exercises play_audio / ask_open / log_practice)
+    // human results so far: quiz0 (1) → [play_audio, ask_open (2), log_practice] → quiz1 (3) → quiz3 (4) → probe result
+    if (human === 1) return chunks("換個方式，用聽的：", { name: "play_audio", input: { jp: [{ t: "や" }], zh: "ya" } });
+    if (human === 3) return chunks(null, { name: "present_quiz", input: QUIZZES[3] });
     if (human === 4) return chunks("試探結束！", { name: "show_probe_result", input: {} });
     if (human === 5)
       return chunks("開口說說看：", {

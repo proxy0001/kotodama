@@ -47,7 +47,8 @@ Worker runtime secrets（`ANTHROPIC_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIE
 用「Edit Cloudflare Workers」範本建立，並確認包含：
 - Account › Workers Scripts: Edit
 - Account › D1: Edit
-- （之後若做 STT 備援 / AI Gateway 再加）Workers AI: Read、AI Gateway: Edit
+- Account › Workers AI: Read（語音轉文字備援，03 ADR-003；部署時若出現 AI 綁定權限錯誤就是缺這個）
+- （選用）AI Gateway: Edit
 - Account › Account Settings: Read
 
 ## 4. 版本與回滾

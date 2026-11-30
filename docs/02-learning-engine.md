@@ -1,7 +1,7 @@
 # 02 · 學習引擎：地圖、記憶、出題、教學
 
 > 狀態：v0.2（與程式同步）・ 2026-11-30
-> 核心決策：**「教什麼、何時考」由程式決定（可預測、可測試）；「怎麼考、怎麼教」由 Claude 決定（有彈性、有溫度）。**
+> 核心決策：**「該練哪些東西、優先順序」由程式決定（記憶排程，可測試）；「怎麼問、怎麼教、用什麼形式、什麼順序」完全交給 AI（工具箱，01 §4.2）。** 2026-11-30 起從「程式排好題序與題型」改為「程式給清單 + 建議練哪個技能，AI 自己發揮」。
 
 ---
 
@@ -118,9 +118,9 @@ probe_size = 4（3–5）
   - 衝刺模式（考試日期在 14 天內，含當天）：A、B 優先，最多可佔到 probe_size − 1；C 只補剩下的空位（至少 1 項）。複習夠多時，新內容就只有 1 項
   - 使用者指定「優先學這個」→ C 改從該單元取
 
-輸出：
+輸出（給 AI 的「今日清單」，不是題序）：
 {
-  probe: [{ item_id, suggested_format: "G1", reason: "due" }, ...],
+  probe: [{ item_id, format /*建議題型*/, skill /*建議練的技能：這個 item 最少被練過的那個*/, reason: "due" }, ...],
   recall_slots: [{ item_id, after_task: 2 }],      // 中途回想插題
   focus_unit: "U05",
   notes: [...learner_notes],
@@ -128,6 +128,9 @@ probe_size = 4（3–5）
   days_to_exam: 30 | null                        // 有設考試日期才有
 }
 ```
+
+- 清單是**範圍與優先順序**：AI 可以改順序、換形式（例如建議 K0 選擇題，AI 改成叫你念出來或聽音寫下來），也可以順著對話延伸到相關的點；但今日清單的每一項都要碰到。
+- 建議技能（`skill`）：每個 item 依「哪個技能最少練過」輪替（聽 → 說 → 寫 → 讀），假名也一樣，所以不會一直是選擇題。
 
 試探結束後，**任務清單 = 矩陣中需教的 item**（≤ 5 個，超過的順延並告知）。
 
@@ -164,11 +167,22 @@ probe_size = 4（3–5）
 
 | `show_saved_card` | 叫出卡片庫裡已存的教學卡（只傳 `card_id`），不重新生成（§8） |
 
+**互動（AI 自主選用）**
+| Tool | 類型 | 用途 |
+|------|------|------|
+| `ask_open` | human | 開放問題卡：學生用說或打字回答，回傳原文給 AI |
+| `play_audio` | display | 播一句日文（前端 TTS），之後 AI 用對話追問 |
+| `log_practice` | backend | AI 判斷開放回答的結果並記錄（§5.3） |
+
 **知識與記憶（Worker 端 execute，學生看不到，見 07、§8）**：`kb_outline`、`kb_node`、`kb_search`、`save_note`、`recall_history`；選用 Claude 內建 `web_search`（`WEB_SEARCH=on`）。
 
 規格有、尚未做成工具的：`mini_dialog`（情境對話）。
 
-### 5.3 作答紀錄是確定性的
+### 5.3 作答紀錄（確定性為主，開放回答例外）
+- `present_quiz` / `speak_task` / `write_task`：Worker 判分，見下。
+- `ask_open` 的回答、或學生在對話裡直接回答的問題：沒有標準答案，由 AI 判斷後呼叫 `log_practice({ item_ids, skill, result: correct|partial|wrong })` 記錄。存成 `attempts`（`kind=practice`，`purpose=practice`），把握度固定記為「推論的」：對 → FSRS Good、部分對/錯 → Again。這是唯一由 AI 判分的地方，所以權重不高於選擇題，且卡片頁會標示「AI 判斷」。
+
+#### 選擇題、跟讀、書寫
 答案（`answer_index` / `answer_order` / 可接受答案）在 Claude 的 tool input 裡，前端作答前不顯示。作答 → Worker（`grading.ts`）依 tool input 判分、不信任前端送來的對錯 → 寫 `attempts`（tool call id 為 PK，重送不重複）→ 更新 FSRS → 以 `graded` 結果取代 tool output 給 Claude。**Claude 不負責記分**，只負責看結果教學。
 
 ### 5.4 模型設定

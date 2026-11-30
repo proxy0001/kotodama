@@ -34,7 +34,7 @@
  │  D1  │               │ Claude API │ claude-haiku-5-5（CLAUDE_MODEL）
  │SQLite│               └────────────┘
  └──────┘
- （未實作）AI Gateway（用量/log）、Workers AI Whisper（STT 備援）
+ Workers AI Whisper（STT 備援，ADR-003）・（未實作）AI Gateway
 ```
 
 ## 2. 技術選型
@@ -65,8 +65,11 @@
 代價：改版頻繁 → 鎖版本；Claude 新功能要等 provider 跟上。**退路**：Worker 內改用官方 `@anthropic-ai/sdk` 自寫迴圈並輸出同樣的 UI stream，前端不變。
 本地開發可設 `CLAUDE_MODEL=mock`（`src/worker/ai/mock.ts`，AI SDK `MockLanguageModelV4` 腳本化一整輪 session），不需 API key 就能測 UI 流程。
 
-### ADR-003：語音先用瀏覽器內建
-Web Speech API 免費、零延遲上傳；iOS PWA 若 STT 不穩，fallback 到 `/api/stt`（Workers AI Whisper，免費額度內）。不使用 assistant-ui Realtime Voice（內建 provider 為 OpenAI/Gemini，非 Claude，且需付費）。
+### ADR-003：語音辨識 = 瀏覽器內建優先，錄音轉文字備援（2026-11-30 修訂）
+- 先用 Web Speech API（免費、即時顯示）。以下情況改走備援：瀏覽器沒有 API、iPhone 主畫面 App（standalone 模式下 Safari 不提供語音辨識服務）、或辨識回報 `service-not-allowed` / `network` / `language-not-supported`。
+- 備援：`getUserMedia` + `MediaRecorder` 錄音（點一下開始、再點一下結束，最長 20 秒）→ `POST /api/stt` → Workers AI `@cf/openai/whisper-large-v3-turbo`（同一個 Cloudflare 帳號，免費額度內；不另外接服務，符合「精簡」原則）。
+- 權限被拒（`not-allowed`）不換備援，直接告訴使用者去哪裡開權限。
+- 不使用 assistant-ui Realtime Voice（內建 provider 為 OpenAI/Gemini，非 Claude，且需付費）。
 
 ### ADR-004：Google 登入 + 允許名單（2026-11-30 修訂）
 - Worker 內自行實作 Google OIDC（authorization code + PKCE + state），不引入套件。`/api/auth/google/start` → Google → `/api/auth/google/callback`。
@@ -194,7 +197,7 @@ login_attempts(ip PK, fails, locked_until)     -- 通行碼模式防暴力
 | GET | `/api/map` | 地圖、各單元 mastery、準備度 |
 | GET / PATCH | `/api/profile` | 學習者設定（01 §7.5）；PATCH 用 `profilePatchSchema` 驗證，未知欄位或錯的值回 400 |
 | GET | `/api/known` | 已學會的 item（前端決定振假名） |
-| POST | `/api/stt` | 音訊 → 文字（備援，未實作） |
+| POST | `/api/stt?lang=ja\|zh` | 錄音（≤ 1 MB）→ Workers AI Whisper → `{ text }`；計入每日回合上限 |
 
 ### 5.1 AI 主動開場怎麼做
 前端進入學習頁 → 先 `GET /api/thread` 載入最近的對話 → `POST /api/session` → 若今天沒有 Session，Worker 先把上一個 Session 的日誌補齊，再跑 Planner 並凍結 AI context（含長期記憶）。`needs_opening` 為真時，前端在同一條對話裡自動送出一個隱藏的控制訊息 `START_TOKEN`（`⟨開始⟩`，`src/shared/types.ts`），Claude 收到就用 `show_today_plan` 開場。控制訊息（`⟨` 開頭）不顯示、不成卡。使用者看到的是 AI 先開口。

@@ -6,6 +6,7 @@ import { buildPlan } from "./engine/planner";
 import { buildMap } from "./engine/readiness";
 import { buildSessionContext, handleChat } from "./ai/chat";
 import {
+  bumpUsage,
   createSession,
   ensureUser,
   getProfile,
@@ -133,6 +134,28 @@ app.post("/api/chat/:sessionId", async (c) => {
   const s = await getSession(c.env.DB, userId, c.req.param("sessionId"));
   if (!s) return c.json({ error: "session not found" }, 404);
   return handleChat(c.req.raw, c.env, (p) => c.executionCtx.waitUntil(p), userId, s);
+});
+
+// ---------- speech → text fallback (docs/03 ADR-003) ----------
+const STT_MODEL = "@cf/openai/whisper-large-v3-turbo";
+app.post("/api/stt", async (c) => {
+  if (!c.env.AI) return c.json({ error: "stt unavailable" }, 503);
+  const buf = await c.req.arrayBuffer();
+  if (buf.byteLength > 1_000_000) return c.json({ error: "too large" }, 413);
+  if (buf.byteLength < 100) return c.json({ text: "" });
+  const turns = await bumpUsage(c.env.DB, c.get("userId"), today(c.env));
+  if (turns > Number(c.env.DAILY_TURN_LIMIT ?? 150)) return c.text(CHAT_ERRORS.daily_limit.text, 429);
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const zh = c.req.query("lang") === "zh";
+  const r = await c.env.AI.run(STT_MODEL, {
+    audio: btoa(bin),
+    language: zh ? "zh" : "ja",
+    // Whisper follows the script of the prompt → Traditional Chinese for our learners
+    ...(zh ? { initial_prompt: "以下是繁體中文的句子，關於學日文的問題。" } : {}),
+  });
+  return c.json({ text: String(r?.text ?? "").trim() });
 });
 
 // ---------- cards ----------

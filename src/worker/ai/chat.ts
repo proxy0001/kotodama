@@ -68,7 +68,7 @@ export async function buildSessionContext(env: Env, session: SessionRow) {
 /** one-line steering for the AI depending on the plan / first contact (docs/02 §4) */
 function modeHint(plan: SessionPlan, profile: Profile | null, firstContact: boolean): string | undefined {
   if (plan.mode === "kana_placement")
-    return "第一次見面：先用假名題快速確認程度。全部確定答對 → 直接進入 N5 內容；有錯 → 從平假名開始。開場時順便一句話說明「先考再教、答題時選把握度」的玩法。";
+    return "第一次見面：用清單裡的假名快速確認程度，形式照建議 skill 輪流（看字選讀音、聽音寫假名、念出來…），不要全是選擇題。全部確定答對 → 直接進入 N5 內容；有錯 → 從平假名開始。開場時一句話說明「先考再教、答題時選把握度、隨時可以用說的回答」的玩法。";
   if (plan.mode === "cards_review") return "學生從卡片頁挑了這些內容要複習：直接出題（purpose=review），錯的再教。";
   if (firstContact)
     return profile?.start_level === "kana"

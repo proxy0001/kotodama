@@ -5,8 +5,8 @@
 - 每個 PR 說明對應的規格章節與驗收項目（`docs/01-product-spec.md` §8）。
 
 ## 原則
-- 「教什麼、何時考」由 `src/worker/engine/`（純函式、有測試）決定；「怎麼考、怎麼教」交給 Claude。
-- 作答判分與記錄是確定性的，在 Worker 完成，不交給 LLM。
+- 「該練哪些、優先順序」由 `src/worker/engine/`（純函式、有測試）決定；「怎麼問、怎麼教、形式與順序」交給 AI 自主（工具箱，docs/01 §4.2）。
+- 作答判分與記錄是確定性的，在 Worker 完成；唯一例外是開放回答，由 AI 用 `log_practice` 記錄（docs/02 §5.3）。
 - AI 透過 tools 驅動 UI；純文字訊息保持簡短。
 - 前後端共用的型別、zod schema、常數（`START_TOKEN`、`HUMAN_TOOLS`、`profilePatchSchema`…）只放 `src/shared/`，不要兩邊各寫一份。
 - 說明文字用繁體中文；日文內容結構化（含讀音），由前端渲染振假名。

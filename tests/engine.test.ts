@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Rating } from "ts-fsrs";
 import { ITEMS, UNITS } from "../src/shared/curriculum";
 import { classify, needsTeaching, ratingFor } from "../src/worker/engine/outcome";
-import { buildPlan } from "../src/worker/engine/planner";
+import { buildPlan, suggestSkill } from "../src/worker/engine/planner";
 import { daysToExam } from "../src/shared/types";
 import { applyReview, assumeKnown, newState, type ItemState } from "../src/worker/engine/srs";
 import { buildMap } from "../src/worker/engine/readiness";
@@ -51,6 +51,20 @@ describe("planner", () => {
     expect(plan.mode).toBe("kana_placement");
     expect(plan.probe.length).toBe(4);
     expect(plan.probe.every((p) => p.format === "K0")).toBe(true);
+  });
+
+  it("first meeting checks kana in different ways, not only multiple choice (01 §2 原則 12)", () => {
+    const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30", probeSize: 5 });
+    const skills = new Set(plan.probe.map((p) => p.skill));
+    expect(skills.size).toBeGreaterThanOrEqual(3);
+    expect([...skills]).toEqual(expect.arrayContaining(["kana", "choukai", "write"]));
+  });
+
+  it("suggested skill rotates to what this item has been practised least", () => {
+    const k = ITEMS.find((i) => i.type === "kana")!;
+    expect(suggestSkill(k, undefined)).toBe("kana");
+    const st = { ...newState(k.id, NOW), skills_seen: ["kana", "choukai"] } as ItemState;
+    expect(suggestSkill(k, st)).toBe("write");
   });
 
   it("after kana known, probes grammar/vocab frontier before teaching", () => {

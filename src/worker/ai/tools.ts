@@ -2,10 +2,22 @@ import type { AnthropicProvider } from "@ai-sdk/anthropic";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { ITEM_BY_ID, searchItems } from "../../shared/curriculum";
-import { exampleSchema, quizInputSchema, segSchema, speakInputSchema, writeInputSchema } from "../../shared/types";
-import { fileLibraryCard, getLibraryCard, libraryForItems, libraryKindOf, saveConceptCard, toolForLibrary } from "../cards";
-import { itemAttempts, today, uid, type Env } from "../db";
-import { probeSummary } from "../grading";
+import {
+  askOpenInputSchema,
+  exampleSchema,
+  logPracticeInputSchema,
+  playAudioInputSchema,
+  quizInputSchema,
+  segSchema,
+  speakInputSchema,
+  writeInputSchema,
+  type Outcome,
+} from "../../shared/types";
+import { ratingFor } from "../engine/outcome";
+import { applyReview, newState } from "../engine/srs";
+import { fileLibraryCard, getLibraryCard, libraryForItems, libraryKindOf, questionCardStmt, refreshConceptOutcomes, saveConceptCard, toolForLibrary } from "../cards";
+import { itemAttempts, today, uid, upsertStateStmt, type Env } from "../db";
+import { computeTasks, probeSummary } from "../grading";
 import { kbNode, kbOutline, type LearnerOverlay } from "../knowledge";
 import type { AttemptRow, SessionRow } from "../db";
 import { DEFAULT_MODEL, supportsWebSearch } from "./models";
@@ -45,6 +57,12 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
     write_task: tool({
       description: "Ask the student to type a Japanese word/phrase (kana or kanji). Must be the last action of your turn.",
       inputSchema: writeInputSchema,
+    }),
+
+    ask_open: tool({
+      description:
+        "Open question card — the student answers by voice or typing (e.g. 「用 あります 說一句你房間裡有什麼」, 「這句是什麼意思？」, 「念念看這個字」). Use it to discuss, make the student produce Japanese, and follow up on their reasoning. You get their raw answer; judge it, respond, and call log_practice when it shows whether they know an item. Must be the last action of your turn.",
+      inputSchema: askOpenInputSchema,
     }),
 
     // ---------- display (rendered as cards; executed server-side so the turn continues) ----------
@@ -126,6 +144,75 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
       execute: async (input) => {
         await conceptCard("show_table", input.title_zh, input.item_ids ?? [], input);
         return ok;
+      },
+    }),
+    play_audio: tool({
+      description:
+        "Play a short Japanese line to the student (script hidden until they tap). Follow with a question in chat or ask_open — e.g. 「你聽到什麼？」「她要買幾個？」. Good for listening practice beyond multiple choice.",
+      inputSchema: playAudioInputSchema,
+      execute: async () => ok,
+    }),
+    log_practice: tool({
+      description:
+        "Record how the student did on an open answer you judged yourself (ask_open, or an answer typed/spoken in chat). correct = knows it; partial / wrong = needs work. This feeds their spaced-repetition schedule and tasks, so only log when the answer really shows it.",
+      inputSchema: logPracticeInputSchema,
+      execute: async (input) => {
+        const now = Date.now();
+        const ids = input.item_ids.filter((i) => ITEM_BY_ID.has(i));
+        if (!ids.length) return { recorded: false, error: "no valid item_ids" };
+        const outcome: Outcome = input.result === "correct" ? "inferred" : "wrong"; // AI-judged: never "known" (02 §5.3)
+        const id = `p-${uid()}`;
+        const att = {
+          id,
+          session_id: session.id,
+          kind: "practice",
+          format: "OPEN",
+          skill: input.skill,
+          purpose: "practice",
+          item_ids: ids,
+          payload: { prompt_zh: input.prompt_zh },
+          response: { answer: input.answer, judged_by: "ai" },
+          correct: input.result === "correct" ? 1 : 0,
+          confidence: "inferred",
+          outcome,
+          created_at: now,
+        };
+        const stmts: D1PreparedStatement[] = [
+          db
+            .prepare(
+              `INSERT INTO attempts (id,user_id,session_id,kind,format,skill,purpose,item_ids,payload,response,correct,confidence,outcome,created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            )
+            .bind(id, userId, session.id, att.kind, att.format, att.skill, att.purpose, JSON.stringify(ids), JSON.stringify(att.payload), JSON.stringify(att.response), att.correct, att.confidence, outcome, now),
+          questionCardStmt(db, userId, {
+            id: `q-${id}`,
+            session_id: session.id,
+            title: `${input.prompt_zh.slice(0, 40)}（AI 判斷）`,
+            skill: input.skill,
+            format: "OPEN",
+            item_ids: ids,
+            outcome,
+            front: { tool: "ask_open", input: { prompt_zh: input.prompt_zh } },
+            back: { response: { answer: input.answer }, correct_answer: input.better ?? "", outcome, judged_by: "ai" },
+          }),
+        ];
+        const latest = new Map<string, Outcome>();
+        for (const itemId of ids) {
+          const prev = ctx.overlay.states.get(itemId) ?? newState(itemId, now);
+          const next = applyReview(prev, ratingFor(outcome), outcome, input.skill, now, { taught: true });
+          ctx.overlay.states.set(itemId, next);
+          stmts.push(upsertStateStmt(db, userId, next));
+          latest.set(itemId, outcome);
+        }
+        await db.batch(stmts);
+        await refreshConceptOutcomes(db, userId, latest);
+        ctx.attempts.push(att as any);
+        return {
+          recorded: true,
+          tasks_remaining: computeTasks(ctx.attempts)
+            .filter((t) => !t.done)
+            .map((t) => ({ item_id: t.item_id, label: t.label })),
+        };
       },
     }),
     show_saved_card: tool({

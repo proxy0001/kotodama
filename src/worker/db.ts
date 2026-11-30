@@ -6,6 +6,8 @@ import type { ItemState } from "./engine/srs";
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** Workers AI (speech-to-text fallback, docs/03 ADR-003) */
+  AI?: { run(model: string, input: unknown): Promise<any> };
   ANTHROPIC_API_KEY: string;
   APP_PASSCODE?: string;
   GOOGLE_CLIENT_ID?: string;

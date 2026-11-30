@@ -15,10 +15,11 @@ import { CHAT_ERRORS, HUMAN_TOOLS, isControlText, isRetryableChatError, START_TO
 import { api, type PublicSession } from "../lib/api";
 import { MicIcon } from "../lib/jp";
 import { usePrefs } from "../lib/prefs";
-import { listen, sttSupported, stopSpeaking } from "../lib/speech";
+import { sttSupported } from "../lib/speech";
+import { useMic } from "../lib/useMic";
 import { QuizCard } from "./tools/QuizCard";
 import { ProbeResult, SessionSummary, TaskBar, TodayPlan } from "./tools/FlowCards";
-import { SpeakTask, WriteTask } from "./tools/TaskCards";
+import { AskOpen, PlayAudio, SpeakTask, WriteTask } from "./tools/TaskCards";
 import { GrammarCard, KanjiCard, TableCard, WordCard } from "./tools/TeachingCards";
 
 const HUMAN = new Set<string>(HUMAN_TOOLS);
@@ -268,7 +269,8 @@ type TP = ToolCallMessagePartProps<any, any>;
  */
 function Answerable({ p, children }: { p: TP; children: React.ReactNode }) {
   const past = useIsPast();
-  if (past && !(p.result as any)?.graded) return <div className="my-2 rounded-xl border border-dashed border-line px-3 py-2 text-sm text-muted">這題已過期（上次沒作答）</div>;
+  const r = p.result as any;
+  if (past && !(r?.graded || typeof r?.text === "string")) return <div className="my-2 rounded-xl border border-dashed border-line px-3 py-2 text-sm text-muted">這題已過期（上次沒作答）</div>;
   return <>{children}</>;
 }
 /** a card pulled from the library: render it with the matching teaching card */
@@ -297,6 +299,12 @@ const tools = {
       <WriteTask args={p.args} result={p.result} status={p.status} addResult={p.addResult} />
     </Answerable>
   ),
+  ask_open: (p: TP) => (
+    <Answerable p={p}>
+      <AskOpen args={p.args} result={p.result} status={p.status} addResult={p.addResult} />
+    </Answerable>
+  ),
+  play_audio: (p: TP) => <PlayAudio args={p.args} />,
   show_today_plan: (p: TP) => <TodayPlan args={p.args} result={p.result} />,
   show_probe_result: (p: TP) => <ProbeResult result={p.result} />,
   show_word_card: (p: TP) => <WordCard args={p.args} />,
@@ -352,23 +360,17 @@ function ChatError() {
 
 function Composer() {
   const { prefs, update } = usePrefs();
-  const [listening, setListening] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const dictate = async (lang: string) => {
-    if (!sttSupported()) return;
-    stopSpeaking();
-    setListening(true);
-    try {
-      const t = await listen({ lang });
-      if (t && inputRef.current) {
-        const el = inputRef.current;
-        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
-        setter.call(el, (el.value ? el.value + " " : "") + t);
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    } finally {
-      setListening(false);
-    }
+  const [lang, setLang] = useState<"zh-TW" | "ja-JP">("zh-TW");
+  const zh = useMic("zh-TW");
+  const ja = useMic("ja-JP");
+  const mic = lang === "zh-TW" ? zh : ja;
+  const insert = (t: string) => {
+    const el = inputRef.current;
+    if (!el) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(el, (el.value ? el.value + " " : "") + t);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
   };
   return (
     <ComposerPrimitive.Root className="safe-b border-t border-line bg-card px-3 pt-2">
@@ -388,23 +390,35 @@ function Composer() {
           className="max-h-32 min-h-10 flex-1 resize-none rounded-2xl border border-line bg-paper px-4 py-2 text-[16px] outline-none focus:border-ink-soft"
         />
         {sttSupported() && (
-          <button
-            type="button"
-            onClick={() => dictate("zh-TW")}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              dictate("ja-JP");
-            }}
-            title="點一下說中文；長按說日文"
-            className={`mb-1 grid size-10 shrink-0 place-items-center rounded-full ${listening ? "bg-shu text-paper" : "bg-paper text-muted"}`}
-          >
-            <MicIcon />
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setLang((l) => (l === "zh-TW" ? "ja-JP" : "zh-TW"))}
+              disabled={mic.busy}
+              title="語音輸入的語言"
+              className="mb-1 grid size-10 shrink-0 place-items-center rounded-full bg-paper text-sm text-muted"
+            >
+              {lang === "zh-TW" ? "中" : "日"}
+            </button>
+            <button
+              type="button"
+              onClick={() => mic.toggle(insert)}
+              disabled={mic.state === "working"}
+              title={mic.label || "點一下開始說，再點一下結束"}
+              aria-label="語音輸入"
+              className={`mb-1 grid size-10 shrink-0 place-items-center rounded-full ${mic.busy ? "bg-shu text-paper" : "bg-paper text-muted"}`}
+            >
+              <MicIcon />
+            </button>
+          </>
         )}
         <ComposerPrimitive.Send className="mb-1 grid size-10 shrink-0 place-items-center rounded-full bg-ink text-paper disabled:opacity-30">
           ↑
         </ComposerPrimitive.Send>
       </div>
+      {(mic.label || mic.err) && (
+        <p className={`mx-auto max-w-[720px] px-1 pb-1 text-xs ${mic.err ? "text-shu" : "text-muted"}`}>{mic.err || mic.label}</p>
+      )}
     </ComposerPrimitive.Root>
   );
 }

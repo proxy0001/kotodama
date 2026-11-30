@@ -142,6 +142,27 @@ export const writeInputSchema = z.object({
 });
 export type WriteInput = z.infer<typeof writeInputSchema>;
 
+/** open question: the student answers by voice or typing; the AI judges and may call log_practice (02 §5.3) */
+export const askOpenInputSchema = z.object({
+  prompt_zh: z.string().describe("the question, in Traditional Chinese, e.g. 「用 あります 說一句你房間裡有什麼」"),
+  jp: z.array(segSchema).optional().describe("optional Japanese the question is about (shown with furigana, playable)"),
+  answer_mode: z.enum(["speak", "write", "either"]).describe("speak = mainly by voice, write = typing, either"),
+  item_ids: z.array(z.string()).max(3).describe("curriculum items this practises (use [] if none)"),
+  hint_zh: z.string().optional(),
+});
+export const playAudioInputSchema = z.object({
+  jp: z.array(segSchema).describe("Japanese to play (1–2 short sentences); script hidden until the student asks"),
+  zh: z.string().optional().describe("translation shown with the script"),
+});
+export const logPracticeInputSchema = z.object({
+  item_ids: z.array(z.string()).min(1).max(3),
+  skill: z.enum(SKILLS),
+  result: z.enum(["correct", "partial", "wrong"]),
+  prompt_zh: z.string().describe("what was asked"),
+  answer: z.string().describe("what the student said or wrote"),
+  better: z.string().optional().describe("a model answer / correction"),
+});
+
 /** Result the server hands back to the model (and UI) after grading */
 export interface GradedResult {
   correct: boolean;
@@ -156,7 +177,8 @@ export interface GradedResult {
 export interface SessionPlan {
   date: string;
   mode: "normal" | "kana_placement" | "cards_review";
-  probe: { item_id: string; format: Format; reason: "due" | "weak" | "new" | "scope" }[];
+  /** today's agenda (scope + priority, not a script): the AI picks order and form */
+  probe: { item_id: string; format: Format; skill?: Skill; reason: "due" | "weak" | "new" | "scope" }[];
   recall: { item_id: string; format: Format }[];
   focus_unit: string | null;
   minutes: number;
@@ -171,7 +193,7 @@ export const START_TOKEN = "⟨開始⟩";
 /** control turns start with ⟨ — never shown, never turned into Q&A cards */
 export const isControlText = (text: string) => text.startsWith("⟨");
 /** tools the student answers in the UI; at most one per turn (CLAUDE.md) */
-export const HUMAN_TOOLS = ["present_quiz", "speak_task", "write_task"] as const;
+export const HUMAN_TOOLS = ["present_quiz", "speak_task", "write_task", "ask_open"] as const;
 
 // ---------- chat errors (docs/01 §7.6) ----------
 /** what the student sees when an AI turn fails; the worker picks one, the client shows it as-is */

@@ -1,6 +1,6 @@
 // Long/short-term memory (docs/02 §8). The student sees the whole thread; the model gets a small, stable slice.
 import { itemLabel } from "../shared/curriculum";
-import { OUTCOME_LABEL, type Outcome } from "../shared/types";
+import { HUMAN_TOOLS, OUTCOME_LABEL, type Outcome } from "../shared/types";
 import { type AttemptRow, type SessionRow, type StoredMessage } from "./db";
 
 /** fold when the current session has more than this many steps (student messages + AI steps) … */
@@ -42,7 +42,10 @@ export function digestMessages(messages: Msg[]): string {
       const name = toolName(p);
       if (!name) continue;
       const input = (p as any).input ?? {};
-      if (name === "present_quiz" || name === "speak_task" || name === "write_task") {
+      if (name === "ask_open") {
+        const a = (p as any).output?.text;
+        results.push(`問「${String(input.prompt_zh ?? "").slice(0, 24)}」→ ${a ? `「${String(a).slice(0, 30)}」` : "未作答"}`);
+      } else if (name === "present_quiz" || name === "speak_task" || name === "write_task") {
         const g = (p as any).output?.graded;
         const label = (input.item_ids ?? []).map(itemLabel).join("・") || name;
         results.push(g?.outcome ? `${label}（${OUTCOME_LABEL[g.outcome as Outcome] ?? g.outcome}）` : `${label}（未作答）`);
@@ -179,7 +182,7 @@ export async function finalizeDigests(db: D1Database, userId: string, sessions: 
   await db.batch(stmts);
 }
 
-const HUMAN = new Set(["present_quiz", "speak_task", "write_task"]);
+const HUMAN = new Set<string>(HUMAN_TOOLS);
 
 /**
  * Merge the one message the client sent into the stored session (docs/03 ADR-006).
