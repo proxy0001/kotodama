@@ -1,6 +1,7 @@
 import type { UIMessage } from "ai";
 import { useEffect, useRef } from "react";
-import { isControlText, NUDGE_TOKEN, PROACTIVE, RETURN_TOKEN } from "../../shared/types";
+import { owesQuestion } from "../../shared/proactive";
+import { CONTINUE_TOKEN, isControlText, NUDGE_TOKEN, PROACTIVE, RETURN_TOKEN } from "../../shared/types";
 
 type ChatLike = { messages: UIMessage[]; status: string; sendMessage: (m: { text: string }) => unknown };
 
@@ -48,8 +49,25 @@ export function useProactive(chat: ChatLike, sessionId: string, endedAtLoad: boo
     return () => evs.forEach((e) => window.removeEventListener(e, on));
   }, []);
 
-  // the idle clock starts when the AI finishes speaking
+  // the AI finished without leaving a question (or we opened on such a turn) → ask it to continue, once per turn
   const lastId = chat.messages[chat.messages.length - 1]?.id;
+  const continued = useRef<string | null>(null);
+  useEffect(() => {
+    // deferred + cancelled on cleanup: a send fired during a mount that is immediately torn down would be lost
+    const t = setTimeout(() => {
+      const c = chatRef.current;
+      const last = c.messages[c.messages.length - 1];
+      const prevUser = [...c.messages].reverse().find((m) => m.role === "user");
+      if (!last || continued.current === last.id || !quietNow() || !owesQuestion(last)) return;
+      if (textOf(prevUser) === CONTINUE_TOKEN) return; // already nudged this turn — don't loop
+      continued.current = last.id;
+      lastActivity.current = Date.now();
+      c.sendMessage({ text: CONTINUE_TOKEN });
+    }, 400);
+    return () => clearTimeout(t);
+  }, [chat.status, lastId]);
+
+  // the idle clock starts when the AI finishes speaking
   useEffect(() => {
     if (chat.status === "ready") lastActivity.current = Math.max(lastActivity.current, Date.now());
   }, [chat.status, lastId]);
@@ -75,7 +93,9 @@ export function useProactive(chat: ChatLike, sessionId: string, endedAtLoad: boo
     const c = chatRef.current;
     const last = c.messages[c.messages.length - 1];
     const at = (last?.metadata as any)?.at as number | undefined;
-    if (at && !isControlText(textOf(last))) comeBack(Date.now() - at);
+    const onOpen = setTimeout(() => {
+      if (at && !isControlText(textOf(last))) comeBack(Date.now() - at);
+    }, 400);
     const onVis = () => {
       if (document.visibilityState === "hidden") hiddenAt.current = Date.now();
       else if (hiddenAt.current) {
@@ -84,6 +104,9 @@ export function useProactive(chat: ChatLike, sessionId: string, endedAtLoad: boo
       }
     };
     document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
+    return () => {
+      clearTimeout(onOpen);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 }

@@ -200,7 +200,7 @@ login_attempts(ip PK, fails, locked_until)     -- 通行碼模式防暴力
 | POST | `/api/stt?lang=ja\|zh` | 錄音（≤ 1 MB）→ Workers AI Whisper → `{ text }`；計入每日回合上限 |
 
 ### 5.1 AI 主動開場怎麼做
-前端進入學習頁 → 先 `GET /api/thread` 載入最近的對話 → `POST /api/session` → 若今天沒有 Session，Worker 先把上一個 Session 的日誌補齊，再跑 Planner 並凍結 AI context（含長期記憶）。`needs_opening` 為真時，前端在同一條對話裡自動送出一個隱藏的控制訊息 `START_TOKEN`（`⟨開始⟩`，`src/shared/types.ts`），Claude 收到就用 `show_today_plan` 開場。控制訊息（`⟨` 開頭）不顯示、不成卡。使用者看到的是 AI 先開口。同一機制也用在主動引導（01 §4.8）：`NUDGE_TOKEN`（`⟨學生沒回應⟩`，閒置 60 秒，連續最多 2 次）與 `RETURN_TOKEN`（`⟨學生回來了⟩`，離開 ≥ 10 分鐘），計時與次數限制在前端 `useProactive`。
+前端進入學習頁 → 先 `GET /api/thread` 載入最近的對話 → `POST /api/session` → 若今天沒有 Session，Worker 先把上一個 Session 的日誌補齊，再跑 Planner 並凍結 AI context（含長期記憶）。`needs_opening` 為真時，前端在同一條對話裡自動送出一個隱藏的控制訊息 `START_TOKEN`（`⟨開始⟩`，`src/shared/types.ts`），Claude 收到就用 `show_today_plan` 開場。控制訊息（`⟨` 開頭）不顯示、不成卡。使用者看到的是 AI 先開口。同一機制也用在主動引導（01 §4.8）：`CONTINUE_TOKEN`（`⟨繼續引導⟩`，AI 沒留問題時立刻補一次）、`NUDGE_TOKEN`（`⟨學生沒回應⟩`，閒置 60 秒，連續最多 2 次）與 `RETURN_TOKEN`（`⟨學生回來了⟩`，離開 ≥ 10 分鐘），計時與次數限制在前端 `useProactive`。
 
 ### 5.2 `/api/chat/:sessionId` 流程
 ```

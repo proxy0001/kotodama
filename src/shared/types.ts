@@ -217,6 +217,8 @@ export interface SessionPlan {
 export const START_TOKEN = "⟨開始⟩";
 /** proactive guidance (docs/01 §4.8): the student went quiet / came back */
 export const NUDGE_TOKEN = "⟨學生沒回應⟩";
+/** the AI's turn left nothing to respond to → make it ask the next question right away (01 §4.8) */
+export const CONTINUE_TOKEN = "⟨繼續引導⟩";
 export const RETURN_TOKEN = "⟨學生回來了⟩";
 export const PROACTIVE = { idleMs: 60_000, maxNudges: 2, awayMs: 10 * 60_000 } as const;
 /** control turns start with ⟨ — never shown, never turned into Q&A cards */
