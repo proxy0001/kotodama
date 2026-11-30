@@ -7,6 +7,7 @@ import { insertCardStmt, today, uid, type Env } from "../db";
 import { probeSummary } from "../grading";
 import { kbNode, kbOutline, type LearnerOverlay } from "../knowledge";
 import type { AttemptRow, SessionRow } from "../db";
+import { DEFAULT_MODEL, supportsWebSearch } from "./models";
 
 export interface ToolCtx {
   env: Env;
@@ -227,7 +228,7 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
     }),
   };
 
-  if (env.WEB_SEARCH === "on") {
+  if (env.WEB_SEARCH === "on" && supportsWebSearch(env.CLAUDE_MODEL || DEFAULT_MODEL)) {
     tools.web_search = provider.tools.webSearch_20260318({ maxUses: 2 });
   }
   return tools;

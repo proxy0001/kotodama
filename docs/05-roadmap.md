@@ -45,4 +45,6 @@
 | 11 | Playwright smoke、API 測試 | 03 §2 |
 | 12 | CSP、AI Gateway | 03 §8 |
 | 13 | PR preview（`wrangler versions upload`） | 04 §1 |
+| 14 | 每回合 token 用量記錄 + 設定頁顯示花費；確認快取命中 | 03 §9 |
+| 15 | 模型供應商可切換（例：Gemini 免費版），需新 ADR | 03 §9 |
 

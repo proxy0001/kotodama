@@ -21,7 +21,7 @@
 | # | 問題 | 目前 |
 |---|------|------|
 | A | App 名稱 / 網址 | ことだま / `https://kotodama.g-proxy0001.workers.dev`（子網域要改再提） |
-| B | Claude 模型 `CLAUDE_MODEL` | `claude-sonnet-5-5`（約 US$9/月，每天一次）；可改 Opus 5.5（約 US$18/月，品質最好）或 Haiku 5.5（約 US$0.5/月，品質需實測），見 03 §9 |
+| B | Claude 模型 `CLAUDE_MODEL` | `claude-haiku-5-5`（約 US$0.5/月，每天一次）；品質不夠可改 Sonnet 5.5（約 US$9/月）或 Opus 5.5（約 US$18/月），見 03 §9 |
 
 > 學習者自己的偏好（程度、考試日期、每次學習時間、振假名、語音）不在這裡，在 App 右上 ⚙ 設定調整，見 01 §7.5。
 

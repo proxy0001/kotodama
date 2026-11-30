@@ -31,7 +31,7 @@
  └──┬──────────────────────────┬───────────────────┘
     │                          │
  ┌──▼───┐               ┌──────▼─────┐
- │  D1  │               │ Claude API │ claude-sonnet-5-5（CLAUDE_MODEL）
+ │  D1  │               │ Claude API │ claude-haiku-5-5（CLAUDE_MODEL）
  │SQLite│               └────────────┘
  └──────┘
  （未實作）AI Gateway（用量/log）、Workers AI Whisper（STT 備援）
@@ -214,8 +214,10 @@ login_attempts(ip PK, fails, locked_until)      -- 通行碼模式防暴力
 | 模型 | 單價 (in / out / cache read，每百萬 tokens) | 每次 Session | 每月（30 次） |
 |------|-------------------------------------------|-------------|--------------|
 | Claude Opus 5.5 | $4 / $20 / $0.20 | ≈ $0.6 | ≈ $18 |
-| **Claude Sonnet 5.5（預設）** | $2 / $10 / $0.10 | ≈ $0.3 | ≈ **$9** |
-| Claude Haiku 5.5 | $0.10 / $0.50 / $0.01 | ≈ $0.02 | ≈ $0.5 |
+| Claude Sonnet 5.5 | $2 / $10 / $0.10 | ≈ $0.3 | ≈ $9 |
+| **Claude Haiku 5.5（預設）** | $0.10 / $0.50 / $0.01 | ≈ $0.02 | ≈ **$0.5** |
 
 Cloudflare 部分：免費方案內，$0。
-**預設 Sonnet 5.5**（2026-11-30 決定：Opus 花費太高）。模型由 `wrangler.jsonc` 的 `CLAUDE_MODEL` 決定，改完 push 即生效。再往下可換 Haiku 5.5（約 1/20 花費），但出題與講解品質要實測；且 Haiku 沒有伺服器端 refusal fallback，換之前要把 `chat.ts` 的 `fallbacks` 拿掉。上線後看 Anthropic Console 的實際用量再調整。
+**預設 Haiku 5.5**（2026-11-30 決定：先求便宜，US$5 約可用 300 次；出題與講解品質實測後若不夠再升 Sonnet）。模型由 `wrangler.jsonc` 的 `CLAUDE_MODEL` 決定，改完 push 即生效；各模型支援功能的差異由 `src/worker/ai/models.ts` 自動處理，換模型不用改程式。
+
+其他供應商（例：Gemini 免費版）：harness 是 Vercel AI SDK，可以接；需另寫 ADR 與切換機制，尚未做（05 待辦）。上線後看 Anthropic Console 的實際用量再調整。

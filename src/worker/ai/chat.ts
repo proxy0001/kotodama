@@ -13,6 +13,7 @@ import { bumpUsage, getProfile, insertCardStmt, loadLearnedEdges, loadNotes, loa
 import { gradeMessages } from "../grading";
 import { sessionKnowledge } from "../knowledge";
 import { chatErrorText, dropEmptyAssistant } from "./errors";
+import { anthropicOptions, DEFAULT_MODEL } from "./models";
 import { TEACHER_PROMPT, sessionContextBlock } from "./prompt";
 import { buildTools } from "./tools";
 
@@ -75,7 +76,7 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
   const last = messages[messages.length - 1] as any;
   const context = session.plan.context ?? "";
   const provider = createAnthropic({ apiKey: env.ANTHROPIC_API_KEY });
-  const model = env.CLAUDE_MODEL || "claude-sonnet-5-5";
+  const model = env.CLAUDE_MODEL || DEFAULT_MODEL;
   const tools = buildTools({ env, session, overlay: { states, notes, learnedEdges }, attempts, now }, provider);
 
   const result = streamText({
@@ -88,13 +89,7 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
     tools,
     stopWhen: isStepCount(10),
     maxOutputTokens: 16000,
-    providerOptions: {
-      anthropic: {
-        effort: (env.CLAUDE_EFFORT as any) || "low",
-        thinking: { type: "adaptive" },
-        fallbacks: "default",
-      },
-    },
+    providerOptions: { anthropic: anthropicOptions(model, env.CLAUDE_EFFORT) as any },
   });
 
   const userText = textOf(last);

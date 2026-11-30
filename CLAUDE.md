@@ -14,8 +14,8 @@
 - 工具對學生隱形：kb / web / note 工具在前端無 UI，AI 不描述自己在做什麼（docs/01 原則 9）。
 
 ## Claude / harness
-- Vercel AI SDK 7 + `@ai-sdk/anthropic`（docs/03 ADR-002）；模型由 `CLAUDE_MODEL` 決定（預設 `claude-sonnet-5-5`，`mock` = 本機腳本模型；換模型先看 docs/03 §9）。
-- adaptive thinking、effort、streaming、prompt caching（兩段 system：固定教學法 + 每 session 凍結的 context）、`fallbacks: "default"`。
+- Vercel AI SDK 7 + `@ai-sdk/anthropic`（docs/03 ADR-002）；模型由 `CLAUDE_MODEL` 決定（預設 `claude-haiku-5-5`，`mock` = 本機腳本模型；換模型先看 docs/03 §9，模型差異在 `src/worker/ai/models.ts`）。
+- adaptive thinking、effort、streaming、prompt caching（兩段 system：固定教學法 + 每 session 凍結的 context）；`fallbacks: "default"` 只在支援的模型（非 Haiku）送。
 - 每回合最多一個需作答工具；即時進度掛在最新 tool output 的 `graded` 上，不改快取前綴。
 
 ## 指令

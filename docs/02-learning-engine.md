@@ -167,9 +167,10 @@ probe_size = 4（3–5）
 答案（`answer_index` / `answer_order` / 可接受答案）在 Claude 的 tool input 裡，前端作答前不顯示。作答 → Worker（`grading.ts`）依 tool input 判分、不信任前端送來的對錯 → 寫 `attempts`（tool call id 為 PK，重送不重複）→ 更新 FSRS → 以 `graded` 結果取代 tool output 給 Claude。**Claude 不負責記分**，只負責看結果教學。
 
 ### 5.4 模型設定
-- 模型：`claude-sonnet-5-5`（預設，2026-11-30 從 Opus 5.5 調降以控制花費；`env.CLAUDE_MODEL` 可換，見 03 §9）
+- 模型：`claude-haiku-5-5`（預設，2026-11-30 從 Opus → Sonnet → Haiku 調降以控制花費；`env.CLAUDE_MODEL` 可換，見 03 §9）
+- 模型差異集中在 `src/worker/ai/models.ts`：Haiku 不送 `fallbacks`（不支援伺服器端 refusal fallback）、不開 web_search（`web_search_20260209` 系列不支援 Haiku）；Sonnet / Opus 兩者都開
 - `thinking: { type: "adaptive" }`、`effort` 由 `CLAUDE_EFFORT` 決定（預設 `low`，對話回合求速度）
-- 串流（streaming）、prompt caching、server-side `fallbacks: "default"`（遇到 refusal 自動改用備援模型）
+- 串流（streaming）、prompt caching；支援的模型加 server-side `fallbacks: "default"`（遇到 refusal 自動改用備援模型）
 
 ---
 
