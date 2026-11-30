@@ -23,6 +23,7 @@ import {
   type Env,
   type SessionRow,
 } from "./db";
+import { broadcast } from "./live";
 import { finalizeDigests } from "./memory";
 
 const app = new Hono<{ Bindings: Env; Variables: { user: User; userId: string } }>();
@@ -103,7 +104,10 @@ app.post("/api/session", async (c) => {
   await ensureUser(c.env.DB, c.get("user"));
   const { extra } = await c.req.json<{ extra?: boolean }>().catch(() => ({ extra: false }));
   let s = await latestSessionOn(c.env.DB, userId, today(c.env));
-  if (!s || (extra && s.ended_at)) s = await newSession(c.env, userId, "daily");
+  if (!s || (extra && s.ended_at)) {
+    s = await newSession(c.env, userId, "daily");
+    c.executionCtx.waitUntil(broadcast(c.env, userId, { kind: "session", session_id: s.id }, c.req.header("x-device-id")));
+  }
   const has = await c.env.DB.prepare("SELECT 1 FROM chat_messages WHERE user_id=? AND session_id=? LIMIT 1").bind(userId, s.id).first();
   return c.json({ session: publicSession(s), needs_opening: !has && !s.ended_at });
 });
@@ -131,11 +135,18 @@ app.get("/api/thread", async (c) => {
   });
 });
 
+/** WebSocket: this user's devices stay in sync (ADR-007) */
+app.get("/api/live", async (c) => {
+  if (!c.env.HUB || c.req.header("Upgrade") !== "websocket") return c.text("expected websocket", 426);
+  const stub = c.env.HUB.get(c.env.HUB.idFromName(c.get("userId")));
+  return stub.fetch(c.req.raw);
+});
+
 app.post("/api/chat/:sessionId", async (c) => {
   const userId = c.get("userId");
   const s = await getSession(c.env.DB, userId, c.req.param("sessionId"));
   if (!s) return c.json({ error: "session not found" }, 404);
-  return handleChat(c.req.raw, c.env, (p) => c.executionCtx.waitUntil(p), userId, s);
+  return handleChat(c.req.raw, c.env, (p) => c.executionCtx.waitUntil(p), userId, s, c.req.header("x-device-id") ?? null);
 });
 
 // ---------- speech → text fallback (docs/03 ADR-003) ----------
@@ -202,6 +213,7 @@ app.post("/api/cards/review", async (c) => {
   const ids = [...new Set(results.flatMap((r) => JSON.parse(r.item_ids) as string[]))];
   if (!ids.length) return c.json({ error: "這些卡片沒有可出題的項目" }, 400);
   const s = await newSession(c.env, c.get("userId"), "cards_review", ids.sort(() => Math.random() - 0.5));
+  c.executionCtx.waitUntil(broadcast(c.env, c.get("userId"), { kind: "session", session_id: s.id }, c.req.header("x-device-id")));
   return c.json({ session: publicSession(s), needs_opening: true });
 });
 
@@ -225,6 +237,7 @@ app.patch("/api/profile", async (c) => {
     await c.env.DB.prepare(`UPDATE learner_profile SET ${entries.map(([k]) => `${k}=?`).join(",")} WHERE user_id=?`)
       .bind(...entries.map(([, v]) => v ?? null), c.get("userId"))
       .run();
+  c.executionCtx.waitUntil(broadcast(c.env, c.get("userId"), { kind: "profile" }, c.req.header("x-device-id")));
   return c.json(await getProfile(c.env.DB, c.get("userId")));
 });
 
@@ -235,6 +248,8 @@ app.get("/api/known", async (c) => {
     .all<{ item_id: string }>();
   return c.json(results.map((r) => r.item_id));
 });
+
+export { UserHub } from "./live";
 
 export default {
   fetch: app.fetch,

@@ -6,6 +6,8 @@ import type { ItemState } from "./engine/srs";
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** per-user live sync hub (docs/03 ADR-007) */
+  HUB?: DurableObjectNamespace;
   /** Workers AI (speech-to-text fallback, docs/03 ADR-003) */
   AI?: { run(model: string, input: unknown): Promise<any> };
   ANTHROPIC_API_KEY: string;

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { daysToExam, type Profile } from "../../shared/types";
 import { api } from "./api";
+import { useLive } from "./live";
 
 export type Prefs = Profile;
 
@@ -28,6 +29,9 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     api<string[]>("/api/known")
       .then((ids) => setKnown(new Set(ids.filter((i) => i.startsWith("j.")).map((i) => i.slice(2)))))
       .catch(() => {});
+  const live = useLive();
+  // settings changed on another device → pick them up
+  useEffect(() => live.on((e) => e.kind === "profile" && api<Prefs>("/api/profile").then(setPrefs).catch(() => {})), [live.on]);
   useEffect(() => {
     api<Prefs>("/api/profile").then(setPrefs).catch(() => {});
     refreshKnown();

@@ -7,6 +7,7 @@ import { Login } from "./components/Login";
 import { MapPill, MapSheet } from "./components/MapSheet";
 import { SettingsSheet } from "./components/SettingsSheet";
 import { api, Unauthorized } from "./lib/api";
+import { LiveProvider } from "./lib/live";
 import { PrefsProvider } from "./lib/prefs";
 
 type Tab = "learn" | "cards";
@@ -24,9 +25,11 @@ export function App() {
   if (me === undefined) return null;
   if (me === null) return <Login onOk={load} />;
   return (
-    <PrefsProvider>
-      <Shell me={me} />
-    </PrefsProvider>
+    <LiveProvider>
+      <PrefsProvider>
+        <Shell me={me} />
+      </PrefsProvider>
+    </LiveProvider>
   );
 }
 

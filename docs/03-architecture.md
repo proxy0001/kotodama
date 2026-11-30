@@ -78,6 +78,15 @@
 - Secrets：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ALLOWED_EMAILS`、`SESSION_SECRET`。
 - 未設定 Google 時（本機 / mock）退回 `APP_PASSCODE` 通行碼；設定 Google 後通行碼自動停用。
 
+### ADR-007：多裝置即時同步 = Durable Objects + WebSocket（2026-11-30，修訂 ADR-001）
+- 每個使用者一個 Durable Object `UserHub`（`idFromName(userId)`），該使用者所有開著的裝置用 WebSocket 連上 `GET /api/live`（同一個 cookie 驗證）。用 **Hibernation API**（`ctx.acceptWebSocket`）：沒訊息時 DO 休眠不計費。SQLite 後端的 DO 在免費方案可用。
+- 資料仍以 D1 為準；DO 只負責「通知」，不存對話。Worker 在寫入後呼叫 `UserHub` 廣播事件：
+  `message`（新增/更新的一則訊息，含 session_id）、`busy` / `idle`（AI 回覆中/結束）、`session`（開了新的一輪或收尾）、`profile`（設定變更）。事件帶來源裝置 id，來源裝置自己忽略。
+- 前端收到 `message` → 依 id 合併進對話；`session` → 重新載入目前的一輪；斷線重連或從背景回來 → 重抓最新一頁補齊。
+- **主動引導只由一台裝置負責**：裝置回報「可見 + 最近互動時間」給 DO，DO 選出 leader（可見且最近互動的那台）並廣播；只有 leader 送 `⟨繼續引導⟩`/`⟨學生沒回應⟩`/`⟨學生回來了⟩`。連不上 DO 時各自運作（退回單機行為）。
+- 同一題兩台同時作答：伺服器只採用第一個作答（mergeIncoming 只填還沒有作答的題目）。
+- 為什麼不用輪詢：要「AI 回覆中」這種即時狀態，且輪詢在多裝置下請求數高；DO 是 Cloudflare 原生、休眠不計費，不需另接服務。
+
 ### ADR-005：多使用者（2026-11-30）
 - 使用者 id = Google email（小寫）。允許名單本來就以 email 判斷，不另外發 id；cookie 已含 email。
 - **所有學習者資料表都有 `user_id`**，每個查詢都帶 `user_id`（`db.ts` 的函式第一個參數就是 `userId`，不提供不帶 user 的查詢）。共用的只有課綱（打包在程式裡）與 `card_library`。
@@ -197,6 +206,7 @@ login_attempts(ip PK, fails, locked_until)     -- 通行碼模式防暴力
 | GET | `/api/map` | 地圖、各單元 mastery、準備度 |
 | GET / PATCH | `/api/profile` | 學習者設定（01 §7.5）；PATCH 用 `profilePatchSchema` 驗證，未知欄位或錯的值回 400 |
 | GET | `/api/known` | 已學會的 item（前端決定振假名） |
+| GET（WebSocket） | `/api/live?device=` | 多裝置同步：接上使用者的 `UserHub`，收 `message` / `busy` / `idle` / `session` / `profile` / `leader` 事件；送 `presence`（可見、最近互動）（ADR-007） |
 | POST | `/api/stt?lang=ja\|zh` | 錄音（≤ 1 MB）→ Workers AI Whisper → `{ text }`；計入每日回合上限 |
 
 ### 5.1 AI 主動開場怎麼做

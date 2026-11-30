@@ -241,6 +241,16 @@ export type ChatErrorCode = keyof typeof CHAT_ERRORS;
 export const isRetryableChatError = (text: string | undefined) =>
   !Object.values(CHAT_ERRORS).some((e) => !e.retryable && e.text === text);
 
+// ---------- multi-device live sync (docs/03 ADR-007) ----------
+export type LiveEvent =
+  | { kind: "message"; session_id: string; message: { id: string; role: string; parts: unknown[]; metadata?: unknown } }
+  | { kind: "busy"; session_id: string }
+  | { kind: "idle"; session_id: string }
+  | { kind: "session"; session_id: string }
+  | { kind: "profile" }
+  | { kind: "leader"; device: string }
+  | { kind: "pong" };
+
 // ---------- learner settings (docs/01 §7.5) ----------
 export type StartLevel = "auto" | "zero" | "kana";
 /** exam within this many days (inclusive) → cram mode (docs/02 §4.2) */

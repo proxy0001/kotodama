@@ -18,17 +18,20 @@ const endedIn = (msgs: UIMessage[], sessionId: string) =>
  * Keep the AI leading (docs/01 §4.8): nudge after ~60 s of silence (max 2 in a row, reset by any activity),
  * and pick up again when the student comes back after ≥10 min. Never after the round has ended.
  */
-export function useProactive(chat: ChatLike, sessionId: string, endedAtLoad: boolean) {
+export function useProactive(chat: ChatLike, sessionId: string, endedAtLoad: boolean, enabled = true) {
   const lastActivity = useRef(Date.now());
   const nudges = useRef(0);
   const hiddenAt = useRef<number | null>(null);
   const chatRef = useRef(chat);
   chatRef.current = chat;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   const quietNow = () => {
     const c = chatRef.current;
     const last = c.messages[c.messages.length - 1];
     return (
+      enabledRef.current &&
       c.status === "ready" &&
       last?.role === "assistant" &&
       ((last.metadata as any)?.session_id ?? sessionId) === sessionId && // a new day's round opens itself (⟨開始⟩)

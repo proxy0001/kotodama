@@ -12,7 +12,8 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, isToolUIPart, type UIMessage } from "ai";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { CHAT_ERRORS, HUMAN_TOOLS, isControlText, isRetryableChatError, START_TOKEN } from "../../shared/types";
-import { api, type PublicSession } from "../lib/api";
+import { api, DEVICE_ID, type PublicSession } from "../lib/api";
+import { useLive } from "../lib/live";
 import { MicIcon } from "../lib/jp";
 import { usePrefs } from "../lib/prefs";
 import { sttSupported } from "../lib/speech";
@@ -62,7 +63,7 @@ export function Learn() {
 
   if (err) return <Center>連線失敗：{err}</Center>;
   if (!data) return <Center>…</Center>;
-  return <ChatSession key={data.session.id} {...data} onExtra={() => load(true)} />;
+  return <ChatSession key={data.session.id} {...data} onExtra={() => load(true)} onReload={() => load(false)} />;
 }
 
 const Center = ({ children }: { children: React.ReactNode }) => (
@@ -83,7 +84,16 @@ const useIsPast = () => {
   return sid !== t.current;
 };
 
-function ChatSession({ session, needs_opening, page, onExtra }: Loaded & { onExtra: () => void }) {
+/** insert or replace by id (messages arriving from the user's other devices) */
+function upsertMsg(list: UIMessage[], m: UIMessage): UIMessage[] {
+  const i = list.findIndex((x) => x.id === m.id);
+  if (i < 0) return [...list, m];
+  const next = [...list];
+  next[i] = m;
+  return next;
+}
+
+function ChatSession({ session, needs_opening, page, onExtra, onReload }: Loaded & { onExtra: () => void; onReload: () => void }) {
   const chat = useChat<UIMessage>({
     id: `thread-${session.id}`,
     messages: page.messages,
@@ -92,6 +102,7 @@ function ChatSession({ session, needs_opening, page, onExtra }: Loaded & { onExt
       () =>
         new DefaultChatTransport({
           api: `/api/chat/${session.id}`,
+          headers: { "x-device-id": DEVICE_ID },
           // the server keeps the history; send only the newest message (docs/03 ADR-006)
           prepareSendMessagesRequest: ({ messages, trigger }) => ({ body: { message: messages[messages.length - 1], trigger } }),
         }),
@@ -99,7 +110,33 @@ function ChatSession({ session, needs_opening, page, onExtra }: Loaded & { onExt
     ),
   });
   const runtime = useAISDKRuntime(chat);
-  useProactive(chat as any, session.id, session.ended);
+  const live = useLive();
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  // the user's other devices (docs/01 §4.7, 03 ADR-007)
+  useEffect(
+    () =>
+      live.on((e) => {
+        if (e.kind === "message") {
+          if (e.session_id === session.id) chat.setMessages((cur) => upsertMsg(cur, e.message as UIMessage));
+          else onReload(); // a newer round started elsewhere
+        } else if (e.kind === "busy" || e.kind === "idle") {
+          if (e.session_id === session.id) setRemoteBusy(e.kind === "busy");
+        } else if (e.kind === "session" && e.session_id !== session.id) onReload();
+      }),
+    [live.on, session.id],
+  );
+  // after a reconnect, catch up on whatever happened while we were offline
+  const wasConnected = useRef(live.connected);
+  useEffect(() => {
+    if (live.connected && !wasConnected.current)
+      api<ThreadPage>(`/api/thread?limit=${PAGE}`)
+        .then((p) => chat.setMessages((cur) => p.messages.reduce(upsertMsg, cur)))
+        .catch(() => {});
+    wasConnected.current = live.connected;
+  }, [live.connected]);
+  const endedNow = session.ended || chat.messages.some((m) => m.role === "assistant" && ((m.metadata as any)?.session_id ?? session.id) === session.id && m.parts.some((p: any) => p.type === "tool-end_session"));
+  // only one device leads (nudges / follow-ups), and never while another device is talking to the AI
+  useProactive(chat as any, session.id, session.ended, live.isLeader && !remoteBusy);
   const [sessions, setSessions] = useState(() => new Map([...page.sessions, session].map((s) => [s.id, s])));
   const [before, setBefore] = useState(page.next_before);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -130,13 +167,27 @@ function ChatSession({ session, needs_opening, page, onExtra }: Loaded & { onExt
   return (
     <ThreadCtx.Provider value={info}>
       <AssistantRuntimeProvider runtime={runtime}>
-        <Thread ended={session.ended} onExtra={onExtra} hasOlder={!!before} loadingOlder={loadingOlder} onOlder={loadOlder} />
+        <Thread ended={endedNow} remoteBusy={remoteBusy} onExtra={onExtra} hasOlder={!!before} loadingOlder={loadingOlder} onOlder={loadOlder} />
       </AssistantRuntimeProvider>
     </ThreadCtx.Provider>
   );
 }
 
-function Thread({ ended, onExtra, hasOlder, loadingOlder, onOlder }: { ended: boolean; onExtra: () => void; hasOlder: boolean; loadingOlder: boolean; onOlder: () => void }) {
+function Thread({
+  ended,
+  remoteBusy,
+  onExtra,
+  hasOlder,
+  loadingOlder,
+  onOlder,
+}: {
+  ended: boolean;
+  remoteBusy: boolean;
+  onExtra: () => void;
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  onOlder: () => void;
+}) {
   const viewport = useRef<HTMLDivElement>(null);
   // scrolling to the top pulls in the previous page (like a messaging app)
   const onScroll = () => {
@@ -158,6 +209,7 @@ function Thread({ ended, onExtra, hasOlder, loadingOlder, onOlder }: { ended: bo
           <ThreadPrimitive.If running>
             <Thinking />
           </ThreadPrimitive.If>
+          {remoteBusy && <Thinking />}
           {ended && <DoneToday onExtra={onExtra} />}
         </div>
       </ThreadPrimitive.Viewport>

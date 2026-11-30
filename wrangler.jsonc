@@ -9,6 +9,8 @@
     "run_worker_first": ["/api/*"]
   },
   "ai": { "binding": "AI", "remote": true },
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "UserHub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserHub"] }],
   "d1_databases": [
     {
       "binding": "DB",

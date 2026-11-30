@@ -27,6 +27,7 @@ import {
 } from "../db";
 import { gradeMessages } from "../grading";
 import { sessionKnowledge } from "../knowledge";
+import { broadcast } from "../live";
 import { buildModelWindow, dropEmptyAssistant, mergeIncoming } from "../memory";
 import { chatErrorText } from "./errors";
 import { anthropicOptions, DEFAULT_MODEL } from "./models";
@@ -81,7 +82,14 @@ function modeHint(plan: SessionPlan, profile: Profile | null, firstContact: bool
   return undefined;
 }
 
-export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, userId: string, session: SessionRow) {
+export async function handleChat(
+  req: Request,
+  env: Env,
+  waitUntil: (p: Promise<unknown>) => void,
+  userId: string,
+  session: SessionRow,
+  device: string | null = null,
+) {
   const db = env.DB;
   const body = (await req.json().catch(() => ({}))) as { message?: UIMessage; trigger?: string };
   const incoming = body.message;
@@ -116,7 +124,10 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
   if (changed) {
     const latest = messages.find((m) => m.id === changed!.id)!; // carries the frozen graded output
     await upsertMessageStmt(db, userId, session.id, latest, now).run();
+    // other devices see the student's message / answer right away (ADR-007)
+    waitUntil(broadcast(env, userId, { kind: "message", session_id: session.id, message: { ...latest, metadata: { session_id: session.id, at: now } } as any }, device));
   }
+  waitUntil(broadcast(env, userId, { kind: "busy", session_id: session.id }, device));
 
   // short-term window + folded summary of older turns in this session (02 §8)
   const win = buildModelWindow(messages, session);
@@ -170,11 +181,15 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
           const folded = win.trimmed.get(reply.id);
           if (folded) reply = { ...reply, parts: [...folded, ...reply.parts] };
           const stmts = [upsertMessageStmt(db, userId, session.id, reply)];
+          const at = Date.now();
           // free-text question from the student → Q&A card (same question again refreshes it)
           const answer = textOf(reply);
           if (userText && !isControlText(userText) && answer) stmts.push(qaCardStmt(db, userId, session.id, userText, answer));
           await db.batch(stmts);
-        })().catch((e) => console.error("onEnd", e));
+          await broadcast(env, userId, { kind: "message", session_id: session.id, message: { ...reply, metadata: { session_id: session.id, at } } }, device);
+        })()
+          .catch((e) => console.error("onEnd", e))
+          .finally(() => broadcast(env, userId, { kind: "idle", session_id: session.id }, device));
         waitUntil(p);
       },
     }),
