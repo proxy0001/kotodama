@@ -1,4 +1,5 @@
 import {
+  ActionBarPrimitive,
   AssistantRuntimeProvider,
   ComposerPrimitive,
   MessagePrimitive,
@@ -9,7 +10,7 @@ import {
 import { useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import { DefaultChatTransport, isToolUIPart, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { HUMAN_TOOLS, isControlText, START_TOKEN } from "../../shared/types";
+import { CHAT_ERRORS, HUMAN_TOOLS, isControlText, isRetryableChatError, START_TOKEN } from "../../shared/types";
 import { api, type PublicSession } from "../lib/api";
 import { MicIcon } from "../lib/jp";
 import { usePrefs } from "../lib/prefs";
@@ -194,9 +195,30 @@ function AssistantMessage() {
         }}
       />
       <MessagePrimitive.Error>
-        <p className="text-sm text-shu">出了點問題，請再試一次。</p>
+        <ChatError />
       </MessagePrimitive.Error>
     </MessagePrimitive.Root>
+  );
+}
+
+/** failed AI turn: show the server's reason as-is (docs/01 §7.6); retry only when it can help */
+function ChatError() {
+  const text = useAuiState((s: any) => {
+    const st = s.message.status;
+    if (st?.type !== "incomplete" || st.reason !== "error") return undefined;
+    const e = st.error;
+    return typeof e === "string" ? e : typeof e?.message === "string" ? e.message : undefined;
+  }) as string | undefined;
+  // server text is one of CHAT_ERRORS; anything else (e.g. a raw network error) gets the generic line
+  const known = Object.values(CHAT_ERRORS).some((e) => e.text === text);
+  const shown = known ? text : CHAT_ERRORS.unknown.text;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 rounded-xl border border-shu/30 bg-shu/5 px-3 py-2 text-sm text-shu" role="alert">
+      <span className="min-w-0 flex-1">{shown}</span>
+      {isRetryableChatError(shown) && (
+        <ActionBarPrimitive.Reload className="shrink-0 rounded-full border border-shu/40 px-3 py-1 text-xs">再試一次</ActionBarPrimitive.Reload>
+      )}
+    </div>
   );
 }
 

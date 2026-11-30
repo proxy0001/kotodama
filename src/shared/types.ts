@@ -173,6 +173,21 @@ export const isControlText = (text: string) => text.startsWith("⟨");
 /** tools the student answers in the UI; at most one per turn (CLAUDE.md) */
 export const HUMAN_TOOLS = ["present_quiz", "speak_task", "write_task"] as const;
 
+// ---------- chat errors (docs/01 §7.6) ----------
+/** what the student sees when an AI turn fails; the worker picks one, the client shows it as-is */
+export const CHAT_ERRORS = {
+  credit: { text: "AI 額度用完了：Anthropic 帳號需要儲值（console.anthropic.com → Plans & Billing）。儲值後重新整理這頁就好。", retryable: false },
+  auth: { text: "AI 金鑰無效或未設定：請檢查 Cloudflare 上的 ANTHROPIC_API_KEY。", retryable: false },
+  daily_limit: { text: "今天的 AI 使用次數已達上限，明天再來吧！可以先去翻翻卡片。", retryable: false },
+  rate_limit: { text: "請求太頻繁了，等一分鐘再試。", retryable: true },
+  overloaded: { text: "AI 服務暫時忙線，稍後再試。", retryable: true },
+  unknown: { text: "連線不穩，請再試一次。", retryable: true },
+} as const;
+export type ChatErrorCode = keyof typeof CHAT_ERRORS;
+/** client: show a retry button unless the server said it's pointless */
+export const isRetryableChatError = (text: string | undefined) =>
+  !Object.values(CHAT_ERRORS).some((e) => !e.retryable && e.text === text);
+
 // ---------- learner settings (docs/01 §7.5) ----------
 export type StartLevel = "auto" | "zero" | "kana";
 /** exam within this many days (inclusive) → cram mode (docs/02 §4.2) */

@@ -8,10 +8,11 @@ import {
   type UIMessage,
 } from "ai";
 import { itemLabel } from "../../shared/curriculum";
-import { CRAM_DAYS, isControlText, type Profile, type SessionPlan } from "../../shared/types";
+import { CHAT_ERRORS, CRAM_DAYS, isControlText, type Profile, type SessionPlan } from "../../shared/types";
 import { bumpUsage, getProfile, insertCardStmt, loadLearnedEdges, loadNotes, loadStates, saveMessages, sessionAttempts, today, uid, type Env, type SessionRow } from "../db";
 import { gradeMessages } from "../grading";
 import { sessionKnowledge } from "../knowledge";
+import { chatErrorText } from "./errors";
 import { TEACHER_PROMPT, sessionContextBlock } from "./prompt";
 import { buildTools } from "./tools";
 
@@ -60,7 +61,7 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
 
   const limit = Number(env.DAILY_TURN_LIMIT ?? 150);
   const turns = await bumpUsage(env.DB, today(env));
-  if (turns > limit) return new Response("daily limit reached", { status: 429 });
+  if (turns > limit) return new Response(CHAT_ERRORS.daily_limit.text, { status: 429, headers: { "content-type": "text/plain; charset=utf-8" } });
 
   const [states, attempts, notes, learnedEdges] = await Promise.all([
     loadStates(env.DB),
@@ -103,7 +104,10 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
       originalMessages: messages,
       sendReasoning: false,
       sendSources: false,
-      onError: () => "連線不穩，請再試一次。",
+      onError: (err) => {
+        console.error("chat stream error", err);
+        return chatErrorText(err);
+      },
       onEnd: ({ messages: finalMessages }) => {
         const p = (async () => {
           await saveMessages(env.DB, session.id, finalMessages);

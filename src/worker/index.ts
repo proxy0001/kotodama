@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { auth, requireUser } from "./auth";
 import { ITEM_BY_ID, ITEMS, UNITS } from "../shared/curriculum";
-import { profilePatchSchema, type User } from "../shared/types";
+import { CHAT_ERRORS, profilePatchSchema, type User } from "../shared/types";
 import { buildPlan } from "./engine/planner";
 import { buildMap } from "./engine/readiness";
 import { buildSessionContext, handleChat } from "./ai/chat";
@@ -20,6 +20,11 @@ import {
 } from "./db";
 
 const app = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+
+app.onError((err, c) => {
+  console.error("unhandled", c.req.path, err);
+  return c.text(CHAT_ERRORS.unknown.text, 500);
+});
 
 app.get("/api/health", (c) => c.json({ ok: true }));
 app.route("/api/auth", auth);

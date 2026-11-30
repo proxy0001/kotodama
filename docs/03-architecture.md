@@ -201,7 +201,8 @@ login_attempts(ip PK, fails, locked_until)      -- 通行碼模式防暴力
 ## 8. 安全
 - Secrets 只放 Worker secrets / GitHub secrets，不進 repo。
 - `/api/*` 全部要 session cookie（Google 允許名單）；通行碼模式登入 5 次失敗鎖 15 分鐘。
-- **花費保護**：每日 Claude 呼叫上限（`DAILY_TURN_LIMIT`，預設 150 回合），超過回 429；Anthropic Console 另設月度 spend limit。（未實作）AI Gateway rate limit。
+- **錯誤分類**（01 §7.6）：`src/worker/ai/errors.ts` 的 `classifyChatError`（純函式、有測試）把 Claude 錯誤分成 credit / auth / rate_limit / overloaded / unknown，轉成中文訊息放進串流的 `errorText`；前端用 `ErrorPrimitive.Message` 原樣顯示。串流前的錯誤（今日上限）直接回中文純文字 + 狀態碼。原始錯誤一律 `console.error` 留在 Workers log。
+- **花費保護**：每日 Claude 呼叫上限（`DAILY_TURN_LIMIT`，預設 150 回合），超過回 429 與中文說明；Anthropic Console 另設月度 spend limit。（未實作）AI Gateway rate limit。
 - （未實作）CSP：只允許自身網域 + Google Fonts。
 
 ## 9. 成本估算（每天 1 次 12 分鐘 Session）
