@@ -39,3 +39,29 @@
    - 本機：寫進 `.dev.vars`（`GOOGLE_CLIENT_ID=…`、`GOOGLE_CLIENT_SECRET=…`、`ALLOWED_EMAILS=你的gmail`）
    - 線上：`wrangler secret put` 三個值
 5. Scope 只用 `openid email profile`，不需要 Google 審核。
+
+## 加入新使用者（01 §10）
+兩個地方都要加，缺一個都登不進去：
+1. Google Cloud → Google Auth Platform → Audience → **Test users** 加上對方的 Gmail。
+2. Cloudflare 的 `ALLOWED_EMAILS`（逗號分隔）加上同一個 Gmail：`pnpm exec wrangler secret put ALLOWED_EMAILS`。
+
+對方第一次登入時會自動建立帳號與預設設定，資料與其他人完全分開。
+
+## 從單人版升級：舊資料歸屬（一次性）
+migration 0004 把升級前的資料標成 `user_id='__legacy__'`（repo 公開，不把 email 寫進程式）。部署後執行一次，把它歸給自己（`<email>` 換成你登入用的 Gmail，小寫）：
+
+```bash
+E='<email>'
+pnpm exec wrangler d1 execute kotodama --remote --command "
+DELETE FROM learner_profile WHERE user_id='$E' AND EXISTS (SELECT 1 FROM learner_profile WHERE user_id='__legacy__');
+UPDATE learner_profile SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE OR REPLACE item_states SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE OR REPLACE usage SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE OR IGNORE kb_edges_learned SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE learner_notes SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE sessions SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE chat_messages SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE attempts SET user_id='$E' WHERE user_id='__legacy__';
+UPDATE cards SET user_id='$E' WHERE user_id='__legacy__';"
+```
+（2026-11-30 已對正式環境執行過一次。）

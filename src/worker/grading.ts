@@ -17,7 +17,8 @@ import {
 } from "../shared/types";
 import { classify, needsTeaching, ratingFor, teachPriority } from "./engine/outcome";
 import { applyReview, assumeKnown, newState, type ItemState } from "./engine/srs";
-import { insertCardStmt, upsertStateStmt, type AttemptRow } from "./db";
+import { questionCardStmt, refreshConceptOutcomes } from "./cards";
+import { upsertStateStmt, type AttemptRow } from "./db";
 
 export const segText = (segs: Seg[] | undefined) => (segs ?? []).map((s) => s.t).join("");
 const segKana = (segs: Seg[]) => toHiragana(segs.map((s) => s.r ?? s.t).join(""));
@@ -64,6 +65,7 @@ export function probeSummary(attempts: AttemptRow[]) {
 
 interface GradeCtx {
   db: D1Database;
+  userId: string;
   sessionId: string;
   plan: SessionPlan;
   states: Map<string, ItemState>;
@@ -79,6 +81,7 @@ interface GradeCtx {
 export async function gradeMessages(messages: any[], ctx: GradeCtx): Promise<boolean> {
   const recorded = new Map(ctx.attempts.map((a) => [a.id, a]));
   const stmts: D1PreparedStatement[] = [];
+  const latestOutcome = new Map<string, Outcome>();
   let changed = false;
 
   for (const m of messages) {
@@ -128,30 +131,31 @@ export async function gradeMessages(messages: any[], ctx: GradeCtx): Promise<boo
         stmts.push(
           ctx.db
             .prepare(
-              `INSERT INTO attempts (id,session_id,kind,format,skill,purpose,item_ids,payload,response,correct,confidence,outcome,created_at,graded)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
+              `INSERT INTO attempts (id,user_id,session_id,kind,format,skill,purpose,item_ids,payload,response,correct,confidence,outcome,created_at,graded)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
             )
-            .bind(att.id, att.session_id, att.kind, att.format, att.skill, att.purpose, JSON.stringify(att.item_ids), JSON.stringify(att.payload), JSON.stringify(att.response), att.correct, att.confidence, att.outcome, att.created_at, JSON.stringify(graded)),
+            .bind(att.id, ctx.userId, att.session_id, att.kind, att.format, att.skill, att.purpose, JSON.stringify(att.item_ids), JSON.stringify(att.payload), JSON.stringify(att.response), att.correct, att.confidence, att.outcome, att.created_at, JSON.stringify(graded)),
         );
         for (const itemId of g.item_ids) {
           if (!ITEMS.some((i) => i.id === itemId)) continue;
           const prev = ctx.states.get(itemId) ?? newState(itemId, ctx.now);
           const next = applyReview(prev, ratingFor(g.outcome), g.outcome, g.skill, ctx.now, { taught: g.purpose !== "probe" });
           ctx.states.set(itemId, next);
-          stmts.push(upsertStateStmt(ctx.db, next));
+          stmts.push(upsertStateStmt(ctx.db, ctx.userId, next));
+          latestOutcome.set(itemId, g.outcome);
         }
         stmts.push(
-          insertCardStmt(
+          questionCardStmt(
             ctx.db,
+            ctx.userId,
             {
               id: `q-${id}`,
-              kind: "question",
               session_id: ctx.sessionId,
               title: g.title,
               skill: g.skill,
+              format: g.format,
               item_ids: g.item_ids,
-              tags: [`format:${g.format}`, `skill:${g.skill}`, `outcome:${g.outcome}`, `purpose:${g.purpose}`, ...g.item_ids.map((i) => `item:${i}`)],
-              last_outcome: g.outcome,
+              outcome: g.outcome,
               front: { tool: name, input: part.input },
               back: { response: part.output, correct_answer: g.correct_answer, outcome: g.outcome },
             },
@@ -174,12 +178,13 @@ export async function gradeMessages(messages: any[], ctx: GradeCtx): Promise<boo
         for (const it of ITEMS.filter((i) => i.type === "kana")) {
           const s = assumeKnown(ctx.states.get(it.id) ?? newState(it.id, ctx.now), ctx.now);
           ctx.states.set(it.id, s);
-          stmts.push(upsertStateStmt(ctx.db, s));
+          stmts.push(upsertStateStmt(ctx.db, ctx.userId, s));
         }
     }
   }
 
   if (stmts.length) await ctx.db.batch(stmts);
+  await refreshConceptOutcomes(ctx.db, ctx.userId, latestOutcome);
 
   return changed;
 }

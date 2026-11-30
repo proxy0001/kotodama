@@ -9,21 +9,41 @@ import {
 } from "ai";
 import { itemLabel } from "../../shared/curriculum";
 import { CHAT_ERRORS, CRAM_DAYS, isControlText, type Profile, type SessionPlan } from "../../shared/types";
-import { bumpUsage, getProfile, insertCardStmt, loadLearnedEdges, loadNotes, loadStates, saveMessages, sessionAttempts, today, uid, type Env, type SessionRow } from "../db";
+import { libraryForItems, qaCardStmt } from "../cards";
+import {
+  bumpUsage,
+  getProfile,
+  loadLearnedEdges,
+  loadNotes,
+  loadStates,
+  recentDigests,
+  sessionAttempts,
+  sessionMessages,
+  today,
+  uid,
+  upsertMessageStmt,
+  type Env,
+  type SessionRow,
+} from "../db";
 import { gradeMessages } from "../grading";
 import { sessionKnowledge } from "../knowledge";
-import { chatErrorText, dropEmptyAssistant } from "./errors";
+import { buildModelWindow, dropEmptyAssistant, mergeIncoming } from "../memory";
+import { chatErrorText } from "./errors";
 import { anthropicOptions, DEFAULT_MODEL } from "./models";
 import { TEACHER_PROMPT, sessionContextBlock } from "./prompt";
 import { buildTools } from "./tools";
 
 /** Frozen per session (prompt cache friendly). Built once when the session is created. */
 export async function buildSessionContext(env: Env, session: SessionRow) {
-  const [states, notes, learnedEdges, profile] = await Promise.all([
-    loadStates(env.DB),
-    loadNotes(env.DB, 10),
-    loadLearnedEdges(env.DB),
-    getProfile(env.DB),
+  const userId = session.user_id;
+  const planItems = [...new Set([...session.plan.probe, ...session.plan.recall].map((p) => p.item_id))];
+  const [states, notes, learnedEdges, profile, journal, saved] = await Promise.all([
+    loadStates(env.DB, userId),
+    loadNotes(env.DB, userId, 10),
+    loadLearnedEdges(env.DB, userId),
+    getProfile(env.DB, userId),
+    recentDigests(env.DB, userId, 5),
+    libraryForItems(env.DB, planItems),
   ]);
   const kn = sessionKnowledge(session.plan, { states, notes, learnedEdges });
   return sessionContextBlock({
@@ -37,6 +57,10 @@ export async function buildSessionContext(env: Env, session: SessionRow) {
     specs: kn.specs,
     concepts: kn.concepts,
     teacher_notes: notes.map((n) => `${n.kind}: ${n.content}`),
+    // long-term episodic memory (docs/02 §8); older entries via recall_history
+    journal: journal.map((j) => j.digest),
+    // teaching cards that already exist → show_saved_card instead of regenerating
+    saved_cards: saved,
     mode_hint: modeHint(session.plan, profile, states.size === 0),
   });
 }
@@ -55,29 +79,58 @@ function modeHint(plan: SessionPlan, profile: Profile | null, firstContact: bool
   return undefined;
 }
 
-export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, session: SessionRow) {
-  const body = (await req.json()) as { messages: UIMessage[] };
-  const messages = dropEmptyAssistant(body.messages ?? []);
+export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, userId: string, session: SessionRow) {
+  const db = env.DB;
+  const body = (await req.json().catch(() => ({}))) as { message?: UIMessage; trigger?: string };
+  const incoming = body.message;
+  if (!incoming?.id || !incoming.role) return new Response("bad request", { status: 400 });
   const now = Date.now();
 
   const limit = Number(env.DAILY_TURN_LIMIT ?? 150);
-  const turns = await bumpUsage(env.DB, today(env));
+  const turns = await bumpUsage(db, userId, today(env));
   if (turns > limit) return new Response(CHAT_ERRORS.daily_limit.text, { status: 429, headers: { "content-type": "text/plain; charset=utf-8" } });
 
-  const [states, attempts, notes, learnedEdges] = await Promise.all([
-    loadStates(env.DB),
-    sessionAttempts(env.DB, session.id),
-    loadNotes(env.DB, 30),
-    loadLearnedEdges(env.DB),
+  const [stored, states, attempts, notes, learnedEdges] = await Promise.all([
+    sessionMessages(db, userId, session.id),
+    loadStates(db, userId),
+    sessionAttempts(db, userId, session.id),
+    loadNotes(db, userId, 30),
+    loadLearnedEdges(db, userId),
   ]);
 
-  await gradeMessages(messages as any[], { db: env.DB, sessionId: session.id, plan: session.plan, states, attempts, now, startedAt: session.started_at });
+  // only the latest message comes from the client; the rest is server-side (ADR-006)
+  let { messages, changed } = mergeIncoming(stored, incoming as any);
+  if (body.trigger === "regenerate-message") {
+    // retry after an error: drop whatever was stored after the message being retried
+    const at = messages.findIndex((m) => m.id === incoming.id);
+    const stale = at >= 0 ? messages.slice(at + 1) : [];
+    if (stale.length) {
+      await db.batch(stale.map((m) => db.prepare("DELETE FROM chat_messages WHERE id=? AND user_id=?").bind(m.id, userId)));
+      messages = messages.slice(0, at + 1);
+    }
+  }
+
+  await gradeMessages(messages as any[], { db, userId, sessionId: session.id, plan: session.plan, states, attempts, now, startedAt: session.started_at });
+  if (changed) {
+    const latest = messages.find((m) => m.id === changed!.id)!; // carries the frozen graded output
+    await upsertMessageStmt(db, userId, session.id, latest, now).run();
+  }
+
+  // short-term window + folded summary of older turns in this session (02 §8)
+  const win = buildModelWindow(messages, session);
+  if (win.newCompact)
+    await db
+      .prepare("UPDATE sessions SET compact=?, compact_upto=? WHERE id=? AND user_id=?")
+      .bind(win.newCompact.text, win.newCompact.upto, session.id, userId)
+      .run();
+  const windowMsgs = win.messages as unknown as UIMessage[];
+  const realMsgs = windowMsgs.filter((m) => !m.id.startsWith("compact-"));
 
   const last = messages[messages.length - 1] as any;
   const context = session.plan.context ?? "";
   const provider = createAnthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const model = env.CLAUDE_MODEL || DEFAULT_MODEL;
-  const tools = buildTools({ env, session, overlay: { states, notes, learnedEdges }, attempts, now }, provider);
+  const tools = buildTools({ env, userId, session, overlay: { states, notes, learnedEdges }, attempts, now }, provider);
 
   const result = streamText({
     model: model === "mock" ? (await import("./mock")).mockModel() : provider(model),
@@ -85,18 +138,20 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
       { role: "system", content: TEACHER_PROMPT, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
       { role: "system", content: context, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
     ],
-    messages: await convertToModelMessages(messages, { tools }),
+    messages: await convertToModelMessages(windowMsgs, { tools }),
     tools,
     stopWhen: isStepCount(10),
     maxOutputTokens: 16000,
     providerOptions: { anthropic: anthropicOptions(model, env.CLAUDE_EFFORT) as any },
   });
 
-  const userText = textOf(last);
+  const userText = last?.role === "user" ? textOf(last) : "";
   return createUIMessageStreamResponse({
     stream: toUIMessageStream({
       stream: result.stream,
-      originalMessages: messages,
+      originalMessages: realMsgs,
+      generateMessageId: uid,
+      messageMetadata: () => ({ session_id: session.id }),
       sendReasoning: false,
       sendSources: false,
       onError: (err) => {
@@ -105,24 +160,16 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
       },
       onEnd: ({ messages: finalMessages }) => {
         const p = (async () => {
-          await saveMessages(env.DB, session.id, dropEmptyAssistant(finalMessages));
-          // free-text question from the student → Q&A card
-          if (last?.role === "user" && userText && !isControlText(userText)) {
-            const answer = textOf(finalMessages[finalMessages.length - 1]);
-            if (answer)
-              await insertCardStmt(env.DB, {
-                id: `a-${uid()}`,
-                kind: "qa",
-                session_id: session.id,
-                title: userText.slice(0, 60),
-                skill: null,
-                item_ids: [],
-                tags: ["card:qa"],
-                last_outcome: null,
-                front: { question: userText },
-                back: { answer },
-              }).run();
-          }
+          let reply = finalMessages[finalMessages.length - 1] as any;
+          if (reply?.role !== "assistant" || !dropEmptyAssistant([reply]).length) return; // failed turn: don't store empty
+          // this message may have been sent to the model with its oldest steps folded away — put them back
+          const folded = win.trimmed.get(reply.id);
+          if (folded) reply = { ...reply, parts: [...folded, ...reply.parts] };
+          const stmts = [upsertMessageStmt(db, userId, session.id, reply)];
+          // free-text question from the student → Q&A card (same question again refreshes it)
+          const answer = textOf(reply);
+          if (userText && !isControlText(userText) && answer) stmts.push(qaCardStmt(db, userId, session.id, userText, answer));
+          await db.batch(stmts);
         })().catch((e) => console.error("onEnd", e));
         waitUntil(p);
       },

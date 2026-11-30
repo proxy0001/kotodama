@@ -75,6 +75,30 @@ Web Speech API 免費、零延遲上傳；iOS PWA 若 STT 不穩，fallback 到 
 - Secrets：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ALLOWED_EMAILS`、`SESSION_SECRET`。
 - 未設定 Google 時（本機 / mock）退回 `APP_PASSCODE` 通行碼；設定 Google 後通行碼自動停用。
 
+### ADR-005：多使用者（2026-11-30）
+- 使用者 id = Google email（小寫）。允許名單本來就以 email 判斷，不另外發 id；cookie 已含 email。
+- **所有學習者資料表都有 `user_id`**，每個查詢都帶 `user_id`（`db.ts` 的函式第一個參數就是 `userId`，不提供不帶 user 的查詢）。共用的只有課綱（打包在程式裡）與 `card_library`。
+- 第一次登入：`users` 建一列、`learner_profile` 建預設值（`INSERT OR IGNORE`）。
+- 每日 AI 回合上限改成每人計算（`usage(user_id, date)`）。
+- 舊資料遷移：migration 0004 把既有資料標成 `user_id='__legacy__'`（repo 是公開的，不把 email 寫進 migration）；部署後由部署者執行一次性指令歸給自己（見 06）。
+
+### ADR-006：連續對話與記憶（2026-11-30）
+**決定**：沿用 Vercel AI SDK 官方的「伺服器端保存、前端只送最後一則」模式，記憶層自己在 D1 上做（02 §8）。
+- 前端 `prepareSendMessagesRequest` 只送最新一則訊息；Worker 從 `chat_messages` 讀出本次 Session、合併、判分、存回。
+- 合併 assistant 訊息時**只採用前端送來的作答結果（tool output）**，題目內容（含答案）一律用伺服器存的版本 → 前端無法竄改題目來改判分。
+- 送給模型的內容由 `memory.ts` 組：凍結的長期記憶（session context）+ 本次 Session 的短期視窗（含摺疊摘要）。
+
+**比較過的現成方案**：
+| 方案 | 不採用的原因 |
+|------|------------|
+| Mem0 | 以向量相似度存取記憶，且需外部服務/向量庫；違反 07「不用純向量 RAG」，也多一個帳單 |
+| Zep（Graphiti） | 時序知識圖譜很強，但是外部服務；我們的「概念網 + 學習者混淆邊」已經是結構化圖 |
+| Letta | 完整的 agent runtime（自帶伺服器），跟 Workers + AI SDK 架構重疊 |
+| Anthropic compaction（伺服器端摘要） | 綁 Claude、摘要不透明；我們要確定性、可測試的摘要，也要保留換供應商的可能（05 #15） |
+| Cloudflare Agents SDK | 以 Durable Object 為單位保存對話，適合即時/長連線；我們是 request/response，D1 查詢彈性較好（ADR-001） |
+
+**代價**：摘要品質受限於「能從結構化資料算出的東西」；若之後發現不夠，再在摺疊時加一次便宜模型摘要（仍存進 `sessions.compact`，可回放）。
+
 ---
 
 ## 3. 專案結構
@@ -95,7 +119,9 @@ kotodama/
 │  │  ├─ engine/              # outcome 矩陣、FSRS、planner、readiness（純函式、有測試）
 │  │  ├─ knowledge.ts         # L1/L2/L3 導航（kb_outline / kb_node / session 注入）
 │  │  ├─ grading.ts           # 作答判分、任務計算、寫 attempts/states/cards
-│  │  ├─ db.ts                # D1 存取
+│  │  ├─ db.ts                # D1 存取（全部以 userId 為第一參數）
+│  │  ├─ memory.ts            # 短期視窗、摺疊摘要、Session 日誌（純函式、有測試）
+│  │  ├─ cards.ts             # 卡片庫、卡片 upsert、標籤計算（純函式 + D1）
 │  │  └─ ai/                  # prompt、tools、chat（streamText）、mock
 │  └─ client/                 # React + assistant-ui
 │     ├─ App.tsx              # 登入判斷、外殼（header / tab / sheet）
@@ -109,35 +135,40 @@ kotodama/
 
 ## 4. 資料模型（D1）
 
-> 以 `migrations/*.sql` 為準。課綱不入庫（打包在程式裡），D1 只存學習者狀態與歷史。
+> 以 `migrations/*.sql` 為準。課綱不入庫（打包在程式裡）。除了 `card_library` 與 `login_attempts`，每張表都有 `user_id`（ADR-005）。
 
 ```sql
--- 學習者狀態
-item_states(item_id PK, status, mastery, due_at, reps, lapses,
-      last_outcome, last_seen_at, skills_seen JSON, fsrs JSON)   -- fsrs = ts-fsrs Card
-learner_profile(id=1, daily_minutes, furigana_mode, voice_mode, tts_rate,
-      priority_unit, start_level, exam_date)    -- 01 §7.5；start_level: auto|zero|kana
-learner_notes(id PK, kind, content, item_ids JSON, source, created_at, active)
-      -- kind: misconception|preference|strength|fact
-kb_edges_learned(id PK, from_id, rel, to_id, note, created_at)  -- rel: learner_confuses
+users(id PK /*email*/, email, name, picture, created_at, last_seen_at)
 
--- Session 與對話
-sessions(id PK, date, origin, plan JSON, started_at, ended_at, summary)
-      -- origin: daily|cards_review；plan 內含凍結的 AI context
-messages(session_id PK, data JSON, updated_at)  -- 整個 session 的 UIMessage[]
+-- 學習者狀態（每人）
+item_states(user_id, item_id, status, mastery, due_at, reps, lapses,
+      last_outcome, last_seen_at, skills_seen JSON, fsrs JSON)  PK(user_id,item_id)
+learner_profile(user_id PK, daily_minutes, furigana_mode, voice_mode, tts_rate,
+      priority_unit, start_level, exam_date)                    -- 01 §7.5
+learner_notes(id PK, user_id, kind, content, item_ids JSON, source, created_at, active)
+kb_edges_learned(id PK, user_id, from_id, rel, to_id, note, created_at)  UNIQUE(user_id,from_id,rel,to_id)
+
+-- Session 與連續對話（每人）
+sessions(id PK, user_id, date, origin, plan JSON, started_at, ended_at, summary,
+      digest /*學習日誌 02 §2.3*/, compact /*摺疊摘要*/, compact_upto /*第一個仍送原文的位置 = seq*10000+part 索引*/)
+chat_messages(seq INTEGER PK AUTOINCREMENT, id UNIQUE, user_id, session_id,
+      role, parts JSON, created_at)            -- 一則一列；畫面依 seq 分頁
 
 -- 作答（tool call id 當 PK，重送不會重複記）
-attempts(id PK, session_id, kind, format, skill, purpose, item_ids JSON,
+attempts(id PK, user_id, session_id, kind, format, skill, purpose, item_ids JSON,
       payload JSON, response JSON, correct, confidence, outcome, graded JSON, created_at)
-      -- kind: quiz|speak|write；outcome: known|inferred|guessed|wrong|confident_wrong|unknown
 
 -- 卡片
-cards(id PK, kind, session_id, title, skill, item_ids JSON, tags JSON,
-      last_outcome, front JSON, back JSON, flagged, created_at)   -- kind: question|concept|qa
+card_library(id PK, kind, key, title, item_ids JSON, content JSON, created_at, updated_at)
+      UNIQUE(kind,key)  -- 共用的教學內容；key = 課綱 item id，或標題正規化
+cards(id PK, user_id, kind, library_id, qa_key, session_id, title, skill, item_ids JSON,
+      tags JSON, last_outcome, front JSON, back JSON, flagged, created_at, updated_at, seen_count)
+      UNIQUE(user_id,library_id)、UNIQUE(user_id,qa_key)   -- 不重複
+      -- kind: question|concept|qa
 
 -- 營運
-usage(date PK, turns)                           -- 每日回合數（花費上限）
-login_attempts(ip PK, fails, locked_until)      -- 通行碼模式防暴力
+usage(user_id, date, turns)  PK(user_id,date)  -- 每人每日回合數
+login_attempts(ip PK, fails, locked_until)     -- 通行碼模式防暴力
 ```
 
 預估容量：一天 1 Session ≈ 30 messages + 15 questions + 20 cards ≈ 100 KB → 一年 < 50 MB，遠低於 500 MB。
@@ -153,10 +184,10 @@ login_attempts(ip PK, fails, locked_until)      -- 通行碼模式防暴力
 | GET | `/api/auth/google/start` → `/callback` | Google 登入 |
 | POST | `/api/auth/login` | 通行碼（僅未設定 Google 時） |
 | POST | `/api/auth/logout` | 登出 |
-| GET | `/api/me` | 目前登入者 |
-| POST | `/api/session` | `{ extra? }` → 今日 Session（沒有就跑 Planner 建立；`extra` = 已完成後再來一輪）→ `{ session, messages }` |
-| GET | `/api/session/:id` | 恢復某個 Session 的對話 |
-| POST | `/api/chat/:sessionId` | assistant-ui 傳 `{ messages }` → UI message stream |
+| GET | `/api/me` | 目前登入者（第一次呼叫時建立帳號與預設設定） |
+| POST | `/api/session` | `{ extra? }` → 確保有「目前的 Session」（今天沒有就跑 Planner 建立；`extra` = 已完成後再來一輪）→ `{ session, needs_opening }` |
+| GET | `/api/thread?before=<seq>&limit=` | 連續對話分頁（新→舊取一頁，回傳時依時間排）→ `{ messages, sessions, next_before }`；每則訊息的 `metadata` 帶 `session_id`、`seq` |
+| POST | `/api/chat/:sessionId` | 前端只送 `{ message }`（最新一則）→ UI message stream（ADR-006） |
 | GET | `/api/cards?kind=&skill=&outcome=&from=&to=&tag=&q=&cursor=` | 卡片列表（60 張一頁） |
 | POST | `/api/cards/review` | `{ card_ids }` → 建立 cards_review Session |
 | POST | `/api/cards/:id/flag` | 回報這題有問題 |
@@ -166,23 +197,21 @@ login_attempts(ip PK, fails, locked_until)      -- 通行碼模式防暴力
 | POST | `/api/stt` | 音訊 → 文字（備援，未實作） |
 
 ### 5.1 AI 主動開場怎麼做
-前端進入學習頁 → `POST /api/session` → 若今天沒有 Session，Worker 跑 Planner 並凍結 AI context。前端拿到空對話後，自動送出一個隱藏的控制訊息 `START_TOKEN`（`⟨開始⟩`，`src/shared/types.ts`），Claude 收到就用 `show_today_plan` 開場。控制訊息（`⟨` 開頭）不顯示、不成卡。使用者看到的是 AI 先開口。
+前端進入學習頁 → 先 `GET /api/thread` 載入最近的對話 → `POST /api/session` → 若今天沒有 Session，Worker 先把上一個 Session 的日誌補齊，再跑 Planner 並凍結 AI context（含長期記憶）。`needs_opening` 為真時，前端在同一條對話裡自動送出一個隱藏的控制訊息 `START_TOKEN`（`⟨開始⟩`，`src/shared/types.ts`），Claude 收到就用 `show_today_plan` 開場。控制訊息（`⟨` 開頭）不顯示、不成卡。使用者看到的是 AI 先開口。
 
 ### 5.2 `/api/chat/:sessionId` 流程
 ```
-1. 驗 cookie；每日回合數 +1，超過 DAILY_TURN_LIMIT → 429
-2. grading.gradeMessages：找出前端剛回答的 human tool（present_quiz / speak_task / write_task）
-     → 依 tool input 的答案判分（不信任前端的對錯）→ 寫 attempts、更新 item_states(FSRS)、upsert card
-     → 用伺服器判分結果（graded）取代 tool output；第一次判分後凍結，讓歷史 byte-stable
-3. streamText（Vercel AI SDK 7）：
-     instructions = [TEACHER_PROMPT (cache)] + [session context (cache，建立 session 時凍結)]
-     messages = convertToModelMessages(歷史)
-     tools = 顯示/後端/kb 工具（有 execute，同一回合內繼續）+ human 工具（沒有 execute，回合結束等作答）
-     stopWhen = isStepCount(10)；effort / adaptive thinking / fallbacks: "default"
-4. toUIMessageStream → 前端；onEnd 存 messages，若是學生自由提問 → 產生 Q&A 卡
-     失敗的回合（沒有任何內容的 assistant 訊息）不存，送給 Claude 前也濾掉（`dropEmptyAssistant`），
-     否則空內容會讓之後每一輪都被 Claude 拒絕
-5. 前端作答後 sendAutomaticallyWhen 自動送下一輪（只在 human tool 有結果時，避免迴圈）
+1. 驗 cookie → userId；Session 必須屬於這個人；每人每日回合數 +1，超過 DAILY_TURN_LIMIT → 429
+2. 收到 { message }：user 訊息 → 新增一列；assistant 訊息 → 找到伺服器存的那則，只把作答結果
+   （human tool 的 output）合併進去（題目內容以伺服器為準）
+3. 讀出本次 Session 的訊息 → grading.gradeMessages：判分、寫 attempts、更新 item_states(FSRS)、
+   upsert 題目卡；用伺服器判分結果（graded）取代 tool output（第一次判分後凍結）
+4. memory.buildModelWindow：濾掉失敗回合的空訊息 → 本次 Session 超過 40 步就把舊的摺疊成摘要
+   （存 sessions.compact，下次沿用）→ 送給模型的 = [摺疊摘要] + 最近的原文
+5. streamText（Vercel AI SDK 7）：instructions = [TEACHER_PROMPT (cache)] + [session context (cache，
+   建立 session 時凍結，含長期記憶)]；tools；stopWhen = isStepCount(10)
+6. toUIMessageStream → 前端；onEnd 把新產生的 assistant 訊息存進 chat_messages；學生自由提問 → upsert 問答卡
+7. 前端作答後 sendAutomaticallyWhen 自動送下一輪（只在 human tool 有結果時，避免迴圈）
 ```
 
 ---

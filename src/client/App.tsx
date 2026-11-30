@@ -5,7 +5,7 @@ import { Learn } from "./components/Learn";
 import { Login } from "./components/Login";
 import { MapPill, MapSheet } from "./components/MapSheet";
 import { SettingsSheet } from "./components/SettingsSheet";
-import { api, Unauthorized, type PublicSession } from "./lib/api";
+import { api, Unauthorized } from "./lib/api";
 import { PrefsProvider } from "./lib/prefs";
 
 type Tab = "learn" | "cards";
@@ -31,7 +31,6 @@ export function App() {
 
 function Shell({ me }: { me: User }) {
   const [tab, setTab] = useState<Tab>("learn");
-  const [pending, setPending] = useState<{ session: PublicSession; messages: any[] } | null>(null);
   const [sheet, setSheet] = useState<"map" | "settings" | null>(null);
   const [learnKey, setLearnKey] = useState(0);
 
@@ -46,12 +45,12 @@ function Shell({ me }: { me: User }) {
       </header>
       <main className="relative min-h-0 flex-1">
         <div className={tab === "learn" ? "h-full" : "hidden"}>
-          <Learn key={learnKey} pending={pending} onConsumed={() => setPending(null)} />
+          <Learn key={learnKey} />
         </div>
         {tab === "cards" && (
           <CardsPage
-            onReview={(s) => {
-              setPending(s);
+            onReview={() => {
+              // the review round is now the latest session; reloading the thread picks it up
               setLearnKey((k) => k + 1);
               setTab("learn");
             }}

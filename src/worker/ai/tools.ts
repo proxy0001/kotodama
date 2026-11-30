@@ -3,7 +3,8 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { ITEM_BY_ID, searchItems } from "../../shared/curriculum";
 import { exampleSchema, quizInputSchema, segSchema, speakInputSchema, writeInputSchema } from "../../shared/types";
-import { insertCardStmt, today, uid, type Env } from "../db";
+import { fileLibraryCard, getLibraryCard, libraryForItems, libraryKindOf, saveConceptCard, toolForLibrary } from "../cards";
+import { itemAttempts, today, uid, type Env } from "../db";
 import { probeSummary } from "../grading";
 import { kbNode, kbOutline, type LearnerOverlay } from "../knowledge";
 import type { AttemptRow, SessionRow } from "../db";
@@ -11,6 +12,7 @@ import { DEFAULT_MODEL, supportsWebSearch } from "./models";
 
 export interface ToolCtx {
   env: Env;
+  userId: string;
   session: SessionRow;
   overlay: LearnerOverlay;
   attempts: AttemptRow[];
@@ -20,21 +22,14 @@ export interface ToolCtx {
 const ok = { shown: true };
 
 export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
-  const { env, session } = ctx;
+  const { env, session, userId } = ctx;
   const db = env.DB;
-  const conceptCard = (title: string, skill: string | null, item_ids: string[], front: unknown, back: unknown, tags: string[]) =>
-    insertCardStmt(db, {
-      id: `c-${uid()}`,
-      kind: "concept",
-      session_id: session.id,
-      title,
-      skill: skill as any,
-      item_ids,
-      tags: [...tags, ...item_ids.map((i) => `item:${i}`)],
-      last_outcome: null,
-      front,
-      back,
-    }).run();
+  const latestOutcome = (ids: string[]) => ids.map((i) => ctx.overlay.states.get(i)?.last_outcome ?? null).find(Boolean) ?? null;
+  /** generated teaching content → shared library (first version wins) + this user's card (no duplicates) */
+  const conceptCard = async (tool: string, title: string, item_ids: string[], input: unknown) => {
+    const kind = libraryKindOf(tool, input);
+    if (kind) await saveConceptCard(db, userId, session.id, kind, title, item_ids, input, latestOutcome(item_ids) as any);
+  };
 
   const tools: ToolSet = {
     // ---------- human-in-the-loop (no execute: the student answers in the UI) ----------
@@ -84,14 +79,7 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
         note_zh: z.string().optional(),
       }),
       execute: async (input) => {
-        await conceptCard(
-          input.word.map((s) => s.t).join(""),
-          "goi",
-          input.item_id ? [input.item_id] : [],
-          { tool: "show_word_card", input },
-          {},
-          ["card:word"],
-        );
+        await conceptCard("show_word_card", input.word.map((s) => s.t).join(""), input.item_id ? [input.item_id] : [], input);
         return ok;
       },
     }),
@@ -106,7 +94,7 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
         words: z.array(exampleSchema).max(4).describe("common N5 words using this kanji"),
       }),
       execute: async (input) => {
-        await conceptCard(input.kanji, "moji", input.item_id ? [input.item_id] : [], { tool: "show_kanji_card", input }, {}, ["card:kanji"]);
+        await conceptCard("show_kanji_card", input.kanji, input.item_id ? [input.item_id] : [], input);
         return ok;
       },
     }),
@@ -121,7 +109,7 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
         pitfalls_zh: z.array(z.string()).max(3).optional(),
       }),
       execute: async (input) => {
-        await conceptCard(input.pattern, "bunpou", input.item_id ? [input.item_id] : [], { tool: "show_grammar_card", input }, {}, ["card:grammar"]);
+        await conceptCard("show_grammar_card", input.pattern, input.item_id ? [input.item_id] : [], input);
         return ok;
       },
     }),
@@ -136,9 +124,25 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
         footnote_zh: z.string().optional(),
       }),
       execute: async (input) => {
-        await conceptCard(input.title_zh, "bunpou", input.item_ids ?? [], { tool: "show_table", input }, {}, [`card:${input.kind}`]);
+        await conceptCard("show_table", input.title_zh, input.item_ids ?? [], input);
         return ok;
       },
+    }),
+    show_saved_card: tool({
+      description:
+        "Show a teaching card that already exists in the card library (ids are listed in session context `saved_cards` and in kb_node). Prefer this over re-creating a word/kanji/grammar/table card for the same point — it costs almost nothing.",
+      inputSchema: z.object({ card_id: z.string() }),
+      execute: async ({ card_id }) => {
+        const lib = await getLibraryCard(db, card_id);
+        if (!lib) return { shown: false as const, error: "unknown card_id" };
+        await fileLibraryCard(db, userId, session.id, lib, latestOutcome(lib.item_ids) as any);
+        return { shown: true as const, kind: lib.kind, tool: toolForLibrary(lib.kind), title: lib.title, content: lib.content, error: undefined };
+      },
+      // the UI needs the content; the model already knows what it asked for
+      toModelOutput: ({ output }) => ({
+        type: "json" as const,
+        value: output.shown ? { shown: true, title: output.title } : { shown: false, error: output.error },
+      }),
     }),
     end_session: tool({
       description: "Close the session: summary card. Also record teacher notes about this student (misconceptions, preferences, strengths).",
@@ -158,16 +162,19 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
         const now = Date.now();
         const stmts = input.notes.map((n) =>
           db
-            .prepare("INSERT INTO learner_notes (id,kind,content,item_ids,created_at) VALUES (?,?,?,?,?)")
-            .bind(uid(), n.kind, n.content_zh, JSON.stringify(n.item_ids), now),
+            .prepare("INSERT INTO learner_notes (id,user_id,kind,content,item_ids,created_at) VALUES (?,?,?,?,?,?)")
+            .bind(uid(), userId, n.kind, n.content_zh, JSON.stringify(n.item_ids), now),
         );
-        stmts.push(db.prepare("UPDATE sessions SET ended_at=?, summary=? WHERE id=?").bind(now, input.summary_zh, session.id));
+        stmts.push(db.prepare("UPDATE sessions SET ended_at=?, summary=? WHERE id=? AND user_id=?").bind(now, input.summary_zh, session.id, userId));
         await db.batch(stmts);
         const s = probeSummary(ctx.attempts);
-        const cards = await db.prepare("SELECT COUNT(*) n FROM cards WHERE session_id=?").bind(session.id).first<{ n: number }>();
+        const cards = await db
+          .prepare("SELECT COUNT(*) n FROM cards WHERE user_id=? AND session_id=?")
+          .bind(userId, session.id)
+          .first<{ n: number }>();
         const next = await db
-          .prepare("SELECT MIN(due_at) d FROM item_states WHERE due_at > ?")
-          .bind(now)
+          .prepare("SELECT MIN(due_at) d FROM item_states WHERE user_id=? AND due_at > ?")
+          .bind(userId, now)
           .first<{ d: number | null }>();
         return {
           mastered: s.tasks.filter((t) => t.done).map((t) => t.label),
@@ -190,7 +197,11 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
     kb_node: tool({
       description: "Concept node details: facts (reading/meaning/examples/source), typed edges (contrast, confusable, extends, prereq, uses, learner_confuses), learner state and notes.",
       inputSchema: z.object({ id: z.string() }),
-      execute: async ({ id }) => kbNode(id, ctx.overlay),
+      execute: async ({ id }) => {
+        const node = kbNode(id, ctx.overlay) as any;
+        const saved = (await libraryForItems(db, [id]))[id];
+        return saved?.length ? { ...node, saved_cards: saved } : node;
+      },
     }),
     kb_search: tool({
       description: "Find curriculum items by exact/substring match on Japanese, reading, meaning, or by tags (e.g. type:vocab, lesson:3, unit:U05, pos:verb). No semantic search.",
@@ -211,22 +222,55 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
         const ids = n.item_ids.filter((i) => ITEM_BY_ID.has(i));
         const stmts = [
           db
-            .prepare("INSERT INTO learner_notes (id,kind,content,item_ids,source,created_at) VALUES (?,?,?,?,?,?)")
-            .bind(uid(), n.kind, n.content_zh, JSON.stringify(ids), n.source ?? null, now),
+            .prepare("INSERT INTO learner_notes (id,user_id,kind,content,item_ids,source,created_at) VALUES (?,?,?,?,?,?,?)")
+            .bind(uid(), userId, n.kind, n.content_zh, JSON.stringify(ids), n.source ?? null, now),
         ];
         if (n.kind === "misconception" && ids.length >= 2)
           for (let i = 0; i < ids.length; i++)
             for (let j = i + 1; j < ids.length; j++)
               stmts.push(
                 db
-                  .prepare("INSERT INTO kb_edges_learned (id,from_id,rel,to_id,note,created_at) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING")
-                  .bind(uid(), ids[i], "learner_confuses", ids[j], n.content_zh, now),
+                  .prepare("INSERT INTO kb_edges_learned (id,user_id,from_id,rel,to_id,note,created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING")
+                  .bind(uid(), userId, ids[i], "learner_confuses", ids[j], n.content_zh, now),
               );
         await db.batch(stmts);
         return { saved: true };
       },
     }),
   };
+
+  tools.recall_history = tool({
+    description:
+      "Long-term memory lookup (not pre-loaded to save tokens). item_id → this student's past answers on it + saved cards; query → past session journal entries and questions the student asked that mention it; nothing → the last 10 journal entries.",
+    inputSchema: z.object({ item_id: z.string().optional(), query: z.string().optional() }),
+    execute: async ({ item_id, query }) => {
+      if (item_id) {
+        const [att, saved] = await Promise.all([itemAttempts(db, userId, item_id, 10), libraryForItems(db, [item_id])]);
+        return {
+          item_id,
+          attempts: att.map((a) => ({ date: today(env, a.created_at), format: a.format, purpose: a.purpose, outcome: a.outcome })),
+          saved_cards: saved[item_id] ?? [],
+        };
+      }
+      const q = `%${(query ?? "").trim()}%`;
+      const [journal, asked] = await Promise.all([
+        db
+          .prepare("SELECT date, digest FROM sessions WHERE user_id=? AND digest IS NOT NULL AND digest LIKE ? ORDER BY started_at DESC LIMIT 10")
+          .bind(userId, q)
+          .all<{ date: string; digest: string }>(),
+        query
+          ? db
+              .prepare("SELECT title, back FROM cards WHERE user_id=? AND kind='qa' AND (title LIKE ? OR back LIKE ?) ORDER BY updated_at DESC LIMIT 5")
+              .bind(userId, q, q)
+              .all<{ title: string; back: string }>()
+          : Promise.resolve({ results: [] as { title: string; back: string }[] }),
+      ]);
+      return {
+        journal: journal.results,
+        asked: asked.results.map((r) => ({ question: r.title, answer: (JSON.parse(r.back).answer ?? "").slice(0, 200) })),
+      };
+    },
+  });
 
   if (env.WEB_SEARCH === "on" && supportsWebSearch(env.CLAUDE_MODEL || DEFAULT_MODEL)) {
     tools.web_search = provider.tools.webSearch_20260318({ maxUses: 2 });

@@ -2,7 +2,8 @@
 import { APICallError, RetryError } from "ai";
 import { describe, expect, it } from "vitest";
 import { CHAT_ERRORS, isRetryableChatError } from "../src/shared/types";
-import { chatErrorText, classifyChatError, dropEmptyAssistant } from "../src/worker/ai/errors";
+import { chatErrorText, classifyChatError } from "../src/worker/ai/errors";
+import { dropEmptyAssistant } from "../src/worker/memory";
 
 const apiErr = (statusCode: number, type: string, message: string) =>
   new APICallError({

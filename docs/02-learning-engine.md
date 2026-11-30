@@ -69,7 +69,10 @@ content/n5/
 
 每次 Session 開始時，最近/最相關的 ≤ 10 條筆記注入 prompt。
 
-### 2.3 準備度估算
+### 2.3 學習日誌（每個 Session 的摘要）
+每個 Session 結束（或下一個 Session 開始時補做）由 Worker **確定性地**產生摘要 `sessions.digest`：日期、考了哪些 item 與結果、教了哪些卡、學生問了什麼、AI 的收尾一句話。不另外呼叫 LLM。這是「長期記憶」裡的情節記憶，見 §8。
+
+### 2.4 準備度估算
 每個 JLPT 大問 → 對應 items 的 mastery 平均 × 題型權重 → 推估各科分數 → 「預估 62/180」。只作為動機參考。
 
 ---
@@ -159,7 +162,9 @@ probe_size = 4（3–5）
 | `show_table` | 比較或變化表（に/で、動詞變化…） |
 | `end_session` | 收尾卡 + 寫教師筆記，結束 Session |
 
-**知識（Worker 端 execute，學生看不到，見 07）**：`kb_outline`、`kb_node`、`kb_search`、`save_note`；選用 Claude 內建 `web_search`（`WEB_SEARCH=on`）。
+| `show_saved_card` | 叫出卡片庫裡已存的教學卡（只傳 `card_id`），不重新生成（§8） |
+
+**知識與記憶（Worker 端 execute，學生看不到，見 07、§8）**：`kb_outline`、`kb_node`、`kb_search`、`save_note`、`recall_history`；選用 Claude 內建 `web_search`（`WEB_SEARCH=on`）。
 
 規格有、尚未做成工具的：`mini_dialog`（情境對話）。
 
@@ -188,3 +193,28 @@ probe_size = 4（3–5）
 - Session 內：`recall_slots` 讓 Claude 在第 N 個任務後插 1 題「突然考你」。
 - 收尾前：回扣今天第一個痛點（同日第二次提取）。
 - 卡片頁：「用這些卡片考我」走同一套引擎。
+
+---
+
+## 8. 記憶：長期 + 短期（不把完整對話丟給 AI）
+
+使用者看到的對話是永久、連續的（01 §4.7）；**AI 每回合讀到的是精心挑過的一小份**。原則：能用結構化資料表達的就不用對話原文；能確定性產生的摘要就不叫 LLM 寫。
+
+| 層 | 內容 | 存在哪 | 何時給 AI |
+|----|------|-------|-----------|
+| 長期・語意 | item 熟練度/FSRS（§2.1）、教師筆記（§2.2）、學到的混淆關係 | `item_states` `learner_notes` `kb_edges_learned` | Session 開始時凍結進 context（弱點、到期、筆記 ≤ 10 條） |
+| 長期・情節 | 學習日誌：最近 5 次 Session 摘要（§2.3） | `sessions.digest` | 同上 |
+| 長期・查詢 | 更早的日誌、某個 item 的作答史、問過的問題 | 同上 + `attempts` `cards` | AI 需要時呼叫 `recall_history`（不注入，省 token） |
+| 短期・工作 | 這次 Session 的對話 | `chat_messages` | 每回合 |
+| 短期・壓縮 | 這次 Session 太長時，較早的部分變成摘要 | `sessions.compact` | 每回合（取代被摺疊的原文） |
+
+**短期視窗規則**（`src/worker/memory.ts`，純函式、有測試）：
+- 只送「本次 Session」的訊息；以前的 Session 一律只以日誌摘要出現。
+- 以「步」計算長度：學生的一則訊息 = 1 步；AI 的每一步（一次回覆或一次工具呼叫，UI 訊息裡以 `step-start` 分隔）= 1 步。AI SDK 會把一整輪的回覆放在**同一則** assistant 訊息裡，所以不能用訊息數。
+- 本次 Session 超過 **40 步**時，把最舊的部分摺疊成摘要，只保留最近 **20 步**原文（可以從一則訊息的中間切）。摺疊是「一次摺一大塊」，之後到再次超過 40 步前都不變 → 前綴穩定，prompt cache 仍有效。被切掉前段的那則訊息，存回資料庫時會把前段接回去，畫面上的紀錄完整不變。
+- 摺疊摘要由程式產生：期間考過的 item 與結果（來自 `attempts`）、出現過的教學卡標題、學生的提問。
+- 不送失敗回合留下的空訊息（03 §5.2）。
+
+**卡片庫重用**（01 §5.1）：Session context 會列出本次計畫 item 已有的卡片庫 id；`kb_node` 也會帶出 `saved_cards`。AI 要教已有卡片的概念時，用 `show_saved_card({ card_id })` 叫出，不重新生成。
+
+**為什麼不用現成記憶框架**：見 03 ADR-006。

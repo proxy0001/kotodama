@@ -7,19 +7,24 @@ import { buildMap } from "./engine/readiness";
 import { buildSessionContext, handleChat } from "./ai/chat";
 import {
   createSession,
+  ensureUser,
   getProfile,
   getSession,
-  latestDailySession,
-  loadMessages,
+  latestSessionOn,
   loadStates,
   recentSkillCounts,
+  sessionIdFor,
+  sessionsWithoutDigest,
+  latestSession,
+  threadPage,
   today,
-  uid,
+  userIdOf,
   type Env,
   type SessionRow,
 } from "./db";
+import { finalizeDigests } from "./memory";
 
-const app = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+const app = new Hono<{ Bindings: Env; Variables: { user: User; userId: string } }>();
 
 app.onError((err, c) => {
   console.error("unhandled", c.req.path, err);
@@ -29,15 +34,25 @@ app.onError((err, c) => {
 app.get("/api/health", (c) => c.json({ ok: true }));
 app.route("/api/auth", auth);
 app.use("/api/*", requireUser);
-app.get("/api/me", (c) => c.json(c.get("user")));
+// every learner query below is scoped by this id (docs/03 ADR-005)
+app.use("/api/*", async (c, next) => {
+  if (c.get("user")) c.set("userId", userIdOf(c.get("user").email));
+  return next();
+});
+app.get("/api/me", async (c) => {
+  await ensureUser(c.env.DB, c.get("user"));
+  return c.json(c.get("user"));
+});
 
-// ---------- sessions ----------
-async function newSession(env: Env, origin: SessionRow["origin"], scopeItemIds?: string[]) {
+// ---------- sessions & the continuous thread (01 §4.7) ----------
+async function newSession(env: Env, userId: string, origin: SessionRow["origin"], scopeItemIds?: string[]) {
   const now = Date.now();
+  // close the books on earlier sessions first, so the new context carries their journal entries
+  await finalizeDigests(env.DB, userId, await sessionsWithoutDigest(env.DB, userId));
   const [states, profile, skillCounts] = await Promise.all([
-    loadStates(env.DB),
-    getProfile(env.DB),
-    recentSkillCounts(env.DB, now - 7 * 86400_000),
+    loadStates(env.DB, userId),
+    getProfile(env.DB, userId),
+    recentSkillCounts(env.DB, userId, now - 7 * 86400_000),
   ]);
   const plan = buildPlan({
     items: ITEMS,
@@ -51,40 +66,81 @@ async function newSession(env: Env, origin: SessionRow["origin"], scopeItemIds?:
     scopeItemIds,
     recentSkillCounts: skillCounts,
   });
-  const session: SessionRow = { id: uid(), date: plan.date, origin, plan, started_at: now, ended_at: null, summary: null };
+  const date = today(env, now);
+  const session: SessionRow = {
+    id: await sessionIdFor(userId, date, origin, await latestSession(env.DB, userId)),
+    user_id: userId,
+    date: plan.date,
+    origin,
+    plan,
+    started_at: now,
+    ended_at: null,
+    summary: null,
+    digest: null,
+    compact: null,
+    compact_upto: null,
+  };
+  const existing = await getSession(env.DB, userId, session.id);
+  if (existing) return existing; // a duplicate request already opened this round
   session.plan.context = await buildSessionContext(env, session);
-  await createSession(env.DB, session);
-  return session;
+  return createSession(env.DB, session);
 }
 
-const publicSession = (s: SessionRow) => ({ id: s.id, date: s.date, origin: s.origin, ended: !!s.ended_at, summary: s.summary });
-
-app.post("/api/session", async (c) => {
-  const { extra } = await c.req.json<{ extra?: boolean }>().catch(() => ({ extra: false }));
-  const date = today(c.env);
-  let s = await latestDailySession(c.env.DB, date);
-  if (!s || (extra && s.ended_at)) s = await newSession(c.env, "daily");
-  const messages = await loadMessages(c.env.DB, s.id);
-  return c.json({ session: publicSession(s), messages });
+const publicSession = (s: Pick<SessionRow, "id" | "date" | "origin" | "ended_at" | "summary">) => ({
+  id: s.id,
+  date: s.date,
+  origin: s.origin,
+  ended: !!s.ended_at,
+  summary: s.summary,
 });
 
-app.get("/api/session/:id", async (c) => {
-  const s = await getSession(c.env.DB, c.req.param("id"));
-  if (!s) return c.json({ error: "not found" }, 404);
-  return c.json({ session: publicSession(s), messages: await loadMessages(c.env.DB, s.id) });
+/** the current study round: today's latest, or a new one (extra = another round after finishing) */
+app.post("/api/session", async (c) => {
+  const userId = c.get("userId");
+  await ensureUser(c.env.DB, c.get("user"));
+  const { extra } = await c.req.json<{ extra?: boolean }>().catch(() => ({ extra: false }));
+  let s = await latestSessionOn(c.env.DB, userId, today(c.env));
+  if (!s || (extra && s.ended_at)) s = await newSession(c.env, userId, "daily");
+  const has = await c.env.DB.prepare("SELECT 1 FROM chat_messages WHERE user_id=? AND session_id=? LIMIT 1").bind(userId, s.id).first();
+  return c.json({ session: publicSession(s), needs_opening: !has && !s.ended_at });
+});
+
+/** one page of the whole conversation, oldest→newest (scroll up = smaller `before`) */
+app.get("/api/thread", async (c) => {
+  const userId = c.get("userId");
+  const before = Number(c.req.query("before")) || null;
+  const limit = Math.min(100, Math.max(10, Number(c.req.query("limit")) || 40));
+  const rows = await threadPage(c.env.DB, userId, before, limit);
+  const ids = [...new Set(rows.map((r) => r.session_id))];
+  const sessions = ids.length
+    ? (
+        await c.env.DB.prepare(
+          `SELECT id, date, origin, ended_at, summary FROM sessions WHERE user_id=? AND id IN (${ids.map(() => "?").join(",")})`,
+        )
+          .bind(userId, ...ids)
+          .all<any>()
+      ).results.map(publicSession)
+    : [];
+  return c.json({
+    messages: rows.map((r) => ({ id: r.id, role: r.role, parts: r.parts, metadata: { session_id: r.session_id, seq: r.seq } })),
+    sessions,
+    next_before: rows.length === limit ? rows[0].seq : null,
+  });
 });
 
 app.post("/api/chat/:sessionId", async (c) => {
-  const s = await getSession(c.env.DB, c.req.param("sessionId"));
+  const userId = c.get("userId");
+  const s = await getSession(c.env.DB, userId, c.req.param("sessionId"));
   if (!s) return c.json({ error: "session not found" }, 404);
-  return handleChat(c.req.raw, c.env, (p) => c.executionCtx.waitUntil(p), s);
+  return handleChat(c.req.raw, c.env, (p) => c.executionCtx.waitUntil(p), userId, s);
 });
 
 // ---------- cards ----------
 app.get("/api/cards", async (c) => {
+  const userId = c.get("userId");
   const q = c.req.query();
-  const where: string[] = [];
-  const args: unknown[] = [];
+  const where: string[] = ["user_id = ?"];
+  const args: unknown[] = [userId];
   if (q.kind) (where.push("kind = ?"), args.push(q.kind));
   if (q.skill) (where.push("skill = ?"), args.push(q.skill));
   if (q.outcome) {
@@ -92,12 +148,12 @@ app.get("/api/cards", async (c) => {
     where.push(`last_outcome IN (${list.map(() => "?").join(",")})`);
     args.push(...list);
   }
-  if (q.from) (where.push("created_at >= ?"), args.push(Number(q.from)));
-  if (q.to) (where.push("created_at < ?"), args.push(Number(q.to)));
-  if (q.tag) (where.push("tags LIKE ?"), args.push(`%"${q.tag}"%`));
+  if (q.from) (where.push("updated_at >= ?"), args.push(Number(q.from)));
+  if (q.to) (where.push("updated_at < ?"), args.push(Number(q.to)));
+  if (q.tag) (where.push("EXISTS (SELECT 1 FROM json_each(cards.tags) t WHERE t.value = ?)"), args.push(q.tag));
   if (q.q) (where.push("(title LIKE ? OR front LIKE ? OR back LIKE ?)"), args.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`));
-  if (q.cursor) (where.push("created_at < ?"), args.push(Number(q.cursor)));
-  const sql = `SELECT * FROM cards ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC LIMIT 60`;
+  if (q.cursor) (where.push("updated_at < ?"), args.push(Number(q.cursor)));
+  const sql = `SELECT * FROM cards WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT 60`;
   const { results } = await c.env.DB.prepare(sql).bind(...args).all<any>();
   const cards = results.map((r) => ({
     ...r,
@@ -107,49 +163,51 @@ app.get("/api/cards", async (c) => {
     front: JSON.parse(r.front),
     back: JSON.parse(r.back),
   }));
-  return c.json({ cards, next: cards.length === 60 ? cards[59].created_at : null });
+  return c.json({ cards, next: cards.length === 60 ? cards[59].updated_at : null });
 });
 
 app.post("/api/cards/review", async (c) => {
   const { card_ids } = await c.req.json<{ card_ids: string[] }>();
   if (!card_ids?.length) return c.json({ error: "no cards" }, 400);
   const { results } = await c.env.DB.prepare(
-    `SELECT item_ids FROM cards WHERE id IN (${card_ids.slice(0, 50).map(() => "?").join(",")})`,
+    `SELECT item_ids FROM cards WHERE user_id=? AND id IN (${card_ids.slice(0, 50).map(() => "?").join(",")})`,
   )
-    .bind(...card_ids.slice(0, 50))
+    .bind(c.get("userId"), ...card_ids.slice(0, 50))
     .all<{ item_ids: string }>();
   const ids = [...new Set(results.flatMap((r) => JSON.parse(r.item_ids) as string[]))];
   if (!ids.length) return c.json({ error: "這些卡片沒有可出題的項目" }, 400);
-  const s = await newSession(c.env, "cards_review", ids.sort(() => Math.random() - 0.5));
-  return c.json({ session: publicSession(s), messages: [] });
+  const s = await newSession(c.env, c.get("userId"), "cards_review", ids.sort(() => Math.random() - 0.5));
+  return c.json({ session: publicSession(s), needs_opening: true });
 });
 
 app.post("/api/cards/:id/flag", async (c) => {
-  await c.env.DB.prepare("UPDATE cards SET flagged=1 WHERE id=?").bind(c.req.param("id")).run();
+  await c.env.DB.prepare("UPDATE cards SET flagged=1 WHERE id=? AND user_id=?").bind(c.req.param("id"), c.get("userId")).run();
   return c.json({ ok: true });
 });
 
 // ---------- map & profile ----------
 app.get("/api/map", async (c) => {
-  const states = await loadStates(c.env.DB);
+  const states = await loadStates(c.env.DB, c.get("userId"));
   return c.json(buildMap(UNITS, ITEMS, states));
 });
 
-app.get("/api/profile", async (c) => c.json(await getProfile(c.env.DB)));
+app.get("/api/profile", async (c) => c.json(await getProfile(c.env.DB, c.get("userId"))));
 app.patch("/api/profile", async (c) => {
   const parsed = profilePatchSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "invalid profile" }, 400);
   const entries = Object.entries(parsed.data);
   if (entries.length)
-    await c.env.DB.prepare(`UPDATE learner_profile SET ${entries.map(([k]) => `${k}=?`).join(",")} WHERE id=1`)
-      .bind(...entries.map(([, v]) => v ?? null))
+    await c.env.DB.prepare(`UPDATE learner_profile SET ${entries.map(([k]) => `${k}=?`).join(",")} WHERE user_id=?`)
+      .bind(...entries.map(([, v]) => v ?? null), c.get("userId"))
       .run();
-  return c.json(await getProfile(c.env.DB));
+  return c.json(await getProfile(c.env.DB, c.get("userId")));
 });
 
 /** item states for client-side furigana decisions (learned kanji) */
 app.get("/api/known", async (c) => {
-  const { results } = await c.env.DB.prepare("SELECT item_id FROM item_states WHERE mastery >= 0.4").all<{ item_id: string }>();
+  const { results } = await c.env.DB.prepare("SELECT item_id FROM item_states WHERE user_id=? AND mastery >= 0.4")
+    .bind(c.get("userId"))
+    .all<{ item_id: string }>();
   return c.json(results.map((r) => r.item_id));
 });
 

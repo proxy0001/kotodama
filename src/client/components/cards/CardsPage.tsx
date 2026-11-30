@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { OUTCOME_LABEL, SKILL_LABEL, type Outcome, type Skill } from "../../../shared/types";
-import { api, type PublicSession } from "../../lib/api";
+import { api } from "../../lib/api";
 import { segPlain } from "../../lib/jp";
 import { QuizCard } from "../tools/QuizCard";
 import { GrammarCard, KanjiCard, TableCard, WordCard } from "../tools/TeachingCards";
@@ -16,6 +16,8 @@ interface Card {
   front: any;
   back: any;
   created_at: number;
+  updated_at: number;
+  seen_count?: number;
   sources?: string[];
 }
 
@@ -33,12 +35,13 @@ const TIMES = [
   { key: "month", label: "本月", ms: 30 },
 ];
 
-export function CardsPage({ onReview }: { onReview: (s: { session: PublicSession; messages: [] }) => void }) {
+export function CardsPage({ onReview }: { onReview: () => void }) {
   const [skill, setSkill] = useState<Skill | "">("");
   const [outcome, setOutcome] = useState("");
   const [kind, setKind] = useState("");
   const [time, setTime] = useState("all");
   const [q, setQ] = useState("");
+  const [tag, setTag] = useState("");
   const [cards, setCards] = useState<Card[] | null>(null);
   const [open, setOpen] = useState<Card | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,6 +58,7 @@ export function CardsPage({ onReview }: { onReview: (s: { session: PublicSession
       p.set("from", String(d.getTime() - (t.ms - 1) * 86400_000));
     }
     if (q.trim()) p.set("q", q.trim());
+    if (tag) p.set("tag", tag);
     const h = setTimeout(
       () =>
         api<{ cards: Card[] }>(`/api/cards?${p}`)
@@ -63,12 +67,12 @@ export function CardsPage({ onReview }: { onReview: (s: { session: PublicSession
       q ? 250 : 0,
     );
     return () => clearTimeout(h);
-  }, [skill, outcome, kind, time, q]);
+  }, [skill, outcome, kind, time, q, tag]);
 
   const groups = useMemo(() => {
     const g = new Map<string, Card[]>();
     for (const c of cards ?? []) {
-      const key = dayLabel(c.created_at);
+      const key = dayLabel(c.updated_at ?? c.created_at);
       g.set(key, [...(g.get(key) ?? []), c]);
     }
     return [...g.entries()];
@@ -78,11 +82,11 @@ export function CardsPage({ onReview }: { onReview: (s: { session: PublicSession
   const startReview = async () => {
     setBusy(true);
     try {
-      const r = await api<{ session: PublicSession; messages: [] }>("/api/cards/review", {
+      await api("/api/cards/review", {
         method: "POST",
         body: JSON.stringify({ card_ids: reviewable.slice(0, 30).map((c) => c.id) }),
       });
-      onReview(r);
+      onReview();
     } finally {
       setBusy(false);
     }
@@ -119,6 +123,11 @@ export function CardsPage({ onReview }: { onReview: (s: { session: PublicSession
             <option value="concept">概念</option>
             <option value="qa">問答</option>
           </select>
+          {tag && (
+            <button type="button" onClick={() => setTag("")} className="rounded-full bg-ink px-3 py-1 text-sm text-paper">
+              {tagLabel(tag)} ✕
+            </button>
+          )}
         </div>
       </div>
 
@@ -166,7 +175,7 @@ export function CardsPage({ onReview }: { onReview: (s: { session: PublicSession
         </div>
       )}
 
-      {open && <CardDetail card={open} onClose={() => setOpen(null)} />}
+      {open && <CardDetail card={open} onClose={() => setOpen(null)} onTag={(t) => (setTag(t), setOpen(null))} />}
     </div>
   );
 }
@@ -214,7 +223,7 @@ function dayLabel(ts: number) {
   return d.toLocaleDateString("zh-TW", { month: "long", day: "numeric", weekday: "short" });
 }
 
-function CardDetail({ card, onClose }: { card: Card; onClose: () => void }) {
+function CardDetail({ card, onClose, onTag }: { card: Card; onClose: () => void; onTag: (tag: string) => void }) {
   const [flipped, setFlipped] = useState(false);
   const [retry, setRetry] = useState(0);
   const sources = card.sources ?? [];
@@ -259,6 +268,15 @@ function CardDetail({ card, onClose }: { card: Card; onClose: () => void }) {
           </div>
         )}
         {sources.length > 0 && <p className="mt-3 text-[11px] text-muted">出處：{sources.join("；")}</p>}
+        {card.tags.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {card.tags.map((t) => (
+              <button key={t} type="button" onClick={() => onTag(t)} className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">
+                {tagLabel(t)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="mt-3 flex gap-2">
           {isQuiz && (
             <>
@@ -299,3 +317,41 @@ function ConceptView({ front }: { front: any }) {
       return null;
   }
 }
+
+const TAG_NS: Record<string, string> = {
+  card: "種類",
+  type: "類型",
+  unit: "單元",
+  skill: "技能",
+  format: "題型",
+  outcome: "結果",
+  item: "項目",
+  pos: "詞性",
+  lesson: "課",
+};
+const TAG_VALUE: Record<string, string> = {
+  question: "題目",
+  word: "單字",
+  kanji: "漢字",
+  grammar: "文法",
+  compare: "比較",
+  conjugation: "變化表",
+  qa: "問答",
+  kana: "假名",
+  vocab: "語彙",
+  verb: "動詞",
+  noun: "名詞",
+};
+/** "unit:U02" → "單元 U02" (tags are maintained by the server, docs/01 §5.3) */
+function tagLabel(tag: string) {
+  const [ns, ...rest] = tag.split(":");
+  const v = rest.join(":");
+  if (ns === "outcome") return `${TAG_NS.outcome} ${OUTCOME_LABEL[v as Outcome] ?? v}`;
+  if (ns === "skill") return `${TAG_NS.skill} ${SKILL_LABEL[v as Skill] ?? v}`;
+  if (ns === "item") {
+    const seg = v.split(".");
+    return seg[0] === "k" ? seg[seg.length - 1] : (seg[1] ?? v); // k.h.し → し, v.医者.いしゃ → 医者
+  }
+  return `${TAG_NS[ns] ?? ns} ${TAG_VALUE[v] ?? v}`;
+}
+

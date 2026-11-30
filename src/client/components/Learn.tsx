@@ -7,9 +7,10 @@ import {
   useAuiState,
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
-import { useChatRuntime } from "@assistant-ui/react-ai-sdk";
+import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
+import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, isToolUIPart, type UIMessage } from "ai";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { CHAT_ERRORS, HUMAN_TOOLS, isControlText, isRetryableChatError, START_TOKEN } from "../../shared/types";
 import { api, type PublicSession } from "../lib/api";
 import { MicIcon } from "../lib/jp";
@@ -21,6 +22,7 @@ import { SpeakTask, WriteTask } from "./tools/TaskCards";
 import { GrammarCard, KanjiCard, TableCard, WordCard } from "./tools/TeachingCards";
 
 const HUMAN = new Set<string>(HUMAN_TOOLS);
+const PAGE = 40;
 
 /** auto-continue only after the student answered a human tool (never loops on server tools) */
 function shouldContinue({ messages }: { messages: UIMessage[] }) {
@@ -34,23 +36,26 @@ function shouldContinue({ messages }: { messages: UIMessage[] }) {
   );
 }
 
-type Loaded = { session: PublicSession; messages: UIMessage[] };
+type ThreadPage = { messages: UIMessage[]; sessions: PublicSession[]; next_before: number | null };
+type Current = { session: PublicSession; needs_opening: boolean };
+type Loaded = Current & { page: ThreadPage };
 
-export function Learn({ pending, onConsumed }: { pending: Loaded | null; onConsumed: () => void }) {
+/** one continuous conversation per user; each study round is a dated segment of it (docs/01 §4.7) */
+export function Learn() {
   const [data, setData] = useState<Loaded | null>(null);
   const [err, setErr] = useState("");
 
   const load = (extra = false) =>
-    api<Loaded>("/api/session", { method: "POST", body: JSON.stringify({ extra }) })
-      .then(setData)
+    api<Current>("/api/session", { method: "POST", body: JSON.stringify({ extra }) })
+      .then(async (cur) => setData({ ...cur, page: await api<ThreadPage>(`/api/thread?limit=${PAGE}`) }))
       .catch((e) => setErr(String(e.message ?? e)));
 
+  const loaded = useRef(false);
   useEffect(() => {
-    if (pending) {
-      setData(pending);
-      onConsumed();
-    } else if (!data) load();
-  }, [pending]);
+    if (loaded.current) return; // StrictMode runs effects twice; never open two rounds
+    loaded.current = true;
+    load();
+  }, []);
 
   if (err) return <Center>連線失敗：{err}</Center>;
   if (!data) return <Center>…</Center>;
@@ -61,34 +66,90 @@ const Center = ({ children }: { children: React.ReactNode }) => (
   <div className="grid h-full place-items-center p-6 text-muted">{children}</div>
 );
 
-function ChatSession({ session, messages, onExtra }: Loaded & { onExtra: () => void }) {
-  const runtime = useChatRuntime({
-    id: session.id,
-    messages,
-    transport: useMemo(() => new DefaultChatTransport({ api: `/api/chat/${session.id}` }), [session.id]),
+interface ThreadInfo {
+  current: string;
+  sessions: Map<string, PublicSession>;
+}
+const ThreadCtx = createContext<ThreadInfo>({ current: "", sessions: new Map() });
+/** which study round a message belongs to: server messages carry it in metadata; fresh ones are the current round */
+const sessionOfMsg = (m: any, current: string): string => m?.metadata?.custom?.session_id ?? current;
+/** true when this message belongs to an earlier study round (its open questions have expired) */
+const useIsPast = () => {
+  const t = useContext(ThreadCtx);
+  const sid = useAuiState((s: any) => sessionOfMsg(s.message, t.current));
+  return sid !== t.current;
+};
+
+function ChatSession({ session, needs_opening, page, onExtra }: Loaded & { onExtra: () => void }) {
+  const chat = useChat<UIMessage>({
+    id: `thread-${session.id}`,
+    messages: page.messages,
     sendAutomaticallyWhen: shouldContinue,
+    transport: useMemo(
+      () =>
+        new DefaultChatTransport({
+          api: `/api/chat/${session.id}`,
+          // the server keeps the history; send only the newest message (docs/03 ADR-006)
+          prepareSendMessagesRequest: ({ messages, trigger }) => ({ body: { message: messages[messages.length - 1], trigger } }),
+        }),
+      [session.id],
+    ),
   });
+  const runtime = useAISDKRuntime(chat);
+  const [sessions, setSessions] = useState(() => new Map([...page.sessions, session].map((s) => [s.id, s])));
+  const [before, setBefore] = useState(page.next_before);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  const info = useMemo<ThreadInfo>(() => ({ current: session.id, sessions }), [sessions, session.id]);
+
+  const loadOlder = async () => {
+    if (!before || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const older = await api<ThreadPage>(`/api/thread?before=${before}&limit=${PAGE}`);
+      chat.setMessages((cur) => [...older.messages.filter((m) => !cur.some((c) => c.id === m.id)), ...cur]);
+      setSessions((m) => new Map([...m, ...older.sessions.map((s) => [s.id, s] as const)]));
+      setBefore(older.next_before);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
   const started = useRef(false);
   useEffect(() => {
-    if (!started.current && messages.length === 0) {
+    if (needs_opening && !started.current) {
       started.current = true;
       runtime.thread.append({ role: "user", content: [{ type: "text", text: START_TOKEN }] });
     }
   }, []);
 
   return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <Thread ended={session.ended} onExtra={onExtra} />
-    </AssistantRuntimeProvider>
+    <ThreadCtx.Provider value={info}>
+      <AssistantRuntimeProvider runtime={runtime}>
+        <Thread ended={session.ended} onExtra={onExtra} hasOlder={!!before} loadingOlder={loadingOlder} onOlder={loadOlder} />
+      </AssistantRuntimeProvider>
+    </ThreadCtx.Provider>
   );
 }
 
-function Thread({ ended, onExtra }: { ended: boolean; onExtra: () => void }) {
+function Thread({ ended, onExtra, hasOlder, loadingOlder, onOlder }: { ended: boolean; onExtra: () => void; hasOlder: boolean; loadingOlder: boolean; onOlder: () => void }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  // scrolling to the top pulls in the previous page (like a messaging app)
+  const onScroll = () => {
+    if (hasOlder && !loadingOlder && (viewport.current?.scrollTop ?? 1) < 80) onOlder();
+  };
   return (
     <ThreadPrimitive.Root className="flex h-full flex-col">
       <Progress />
-      <ThreadPrimitive.Viewport className="flex-1 overflow-y-auto px-4 pb-4">
+      <ThreadPrimitive.Viewport ref={viewport} onScroll={onScroll} className="flex-1 overflow-y-auto px-4 pb-4">
         <div className="mx-auto max-w-[720px]">
+          {hasOlder && (
+            <div className="py-3 text-center">
+              <button type="button" onClick={onOlder} className="text-xs text-muted">
+                {loadingOlder ? "載入中…" : "載入更早的對話"}
+              </button>
+            </div>
+          )}
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
           <ThreadPrimitive.If running>
             <Thinking />
@@ -101,12 +162,39 @@ function Thread({ ended, onExtra }: { ended: boolean; onExtra: () => void }) {
   );
 }
 
+const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+/** "── 11/30（一）今日學習 ──" above the first message of every study round */
+function SessionDivider() {
+  const t = useContext(ThreadCtx);
+  // "" when this message continues the previous one's round, otherwise its session id (a stable string for the selector)
+  const sid = useAuiState((s: any) => {
+    const msgs = s.thread.messages as any[];
+    const i = msgs.findIndex((m) => m.id === s.message.id);
+    const mine = sessionOfMsg(s.message, t.current);
+    return i > 0 && sessionOfMsg(msgs[i - 1], t.current) === mine ? "" : mine;
+  }) as string;
+  if (!sid) return null;
+  const s = t.sessions.get(sid);
+  if (!s) return null;
+  const d = new Date(`${s.date}T00:00:00`);
+  const label = `${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）${s.origin === "cards_review" ? "卡片複習" : "今日學習"}`;
+  return (
+    <div className="my-5 flex items-center gap-3 text-xs text-muted" role="separator">
+      <span className="h-px flex-1 bg-line" />
+      {label}
+      <span className="h-px flex-1 bg-line" />
+    </div>
+  );
+}
+
 function Progress() {
-  // tasks from the latest graded tool output
+  const t = useContext(ThreadCtx);
+  // tasks from the latest graded tool output of the current round only
   // selector must return a stable reference (the part's result object itself)
   const res = useAuiState((s: any) => {
     const msgs = s.thread.messages as any[];
     for (let i = msgs.length - 1; i >= 0; i--) {
+      if (sessionOfMsg(msgs[i], t.current) !== t.current) break;
       const parts = msgs[i].content ?? [];
       for (let j = parts.length - 1; j >= 0; j--) {
         const p = parts[j];
@@ -158,27 +246,64 @@ function UserMessage() {
       .map((p) => p.text)
       .join(""),
   );
-  if (!text || isControlText(text)) return null;
   return (
-    <MessagePrimitive.Root className="my-3 flex justify-end">
-      <div className="max-w-[80%] rounded-2xl rounded-br-md bg-ink px-4 py-2 text-paper">
-        <MessagePrimitive.Parts />
-      </div>
-    </MessagePrimitive.Root>
+    <>
+      <SessionDivider />
+      {text && !isControlText(text) && (
+        <MessagePrimitive.Root className="my-3 flex justify-end">
+          <div className="max-w-[80%] rounded-2xl rounded-br-md bg-ink px-4 py-2 text-paper">
+            <MessagePrimitive.Parts />
+          </div>
+        </MessagePrimitive.Root>
+      )}
+    </>
   );
 }
 
 type TP = ToolCallMessagePartProps<any, any>;
+/**
+ * A question left unanswered in an earlier round can't be answered any more (it would be graded on the wrong day).
+ * "Answered" means the server graded it: when a new round starts the runtime marks dangling calls as cancelled,
+ * which gives them a result without `graded`.
+ */
+function Answerable({ p, children }: { p: TP; children: React.ReactNode }) {
+  const past = useIsPast();
+  if (past && !(p.result as any)?.graded) return <div className="my-2 rounded-xl border border-dashed border-line px-3 py-2 text-sm text-muted">這題已過期（上次沒作答）</div>;
+  return <>{children}</>;
+}
+/** a card pulled from the library: render it with the matching teaching card */
+function SavedCard({ p }: { p: TP }) {
+  const r = p.result as { shown?: boolean; tool?: string; content?: any } | undefined;
+  if (!r?.shown) return null;
+  if (r.tool === "show_word_card") return <WordCard args={r.content} />;
+  if (r.tool === "show_kanji_card") return <KanjiCard args={r.content} />;
+  if (r.tool === "show_grammar_card") return <GrammarCard args={r.content} />;
+  if (r.tool === "show_table") return <TableCard args={r.content} />;
+  return null;
+}
 const tools = {
-  present_quiz: (p: TP) => <QuizCard args={p.args} result={p.result} status={p.status} addResult={p.addResult} />,
-  speak_task: (p: TP) => <SpeakTask args={p.args} result={p.result} status={p.status} addResult={p.addResult} />,
-  write_task: (p: TP) => <WriteTask args={p.args} result={p.result} status={p.status} addResult={p.addResult} />,
+  present_quiz: (p: TP) => (
+    <Answerable p={p}>
+      <QuizCard args={p.args} result={p.result} status={p.status} addResult={p.addResult} />
+    </Answerable>
+  ),
+  speak_task: (p: TP) => (
+    <Answerable p={p}>
+      <SpeakTask args={p.args} result={p.result} status={p.status} addResult={p.addResult} />
+    </Answerable>
+  ),
+  write_task: (p: TP) => (
+    <Answerable p={p}>
+      <WriteTask args={p.args} result={p.result} status={p.status} addResult={p.addResult} />
+    </Answerable>
+  ),
   show_today_plan: (p: TP) => <TodayPlan args={p.args} result={p.result} />,
   show_probe_result: (p: TP) => <ProbeResult result={p.result} />,
   show_word_card: (p: TP) => <WordCard args={p.args} />,
   show_kanji_card: (p: TP) => <KanjiCard args={p.args} />,
   show_grammar_card: (p: TP) => <GrammarCard args={p.args} />,
   show_table: (p: TP) => <TableCard args={p.args} />,
+  show_saved_card: (p: TP) => <SavedCard p={p} />,
   end_session: (p: TP) => <SessionSummary args={p.args} result={p.result} />,
 };
 
@@ -186,7 +311,9 @@ const Text = ({ text }: { text: string }) => <p className="whitespace-pre-wrap t
 
 function AssistantMessage() {
   return (
-    <MessagePrimitive.Root className="my-3">
+    <>
+      <SessionDivider />
+      <MessagePrimitive.Root className="my-3">
       <MessagePrimitive.Parts
         components={{
           Text,
@@ -197,7 +324,8 @@ function AssistantMessage() {
       <MessagePrimitive.Error>
         <ChatError />
       </MessagePrimitive.Error>
-    </MessagePrimitive.Root>
+      </MessagePrimitive.Root>
+    </>
   );
 }
 
