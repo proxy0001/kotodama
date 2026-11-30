@@ -20,6 +20,7 @@ import { useMic } from "../lib/useMic";
 import { useProactive } from "../lib/useProactive";
 import { QuizCard } from "./tools/QuizCard";
 import { ProbeResult, SessionSummary, TaskBar, TodayPlan } from "./tools/FlowCards";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { AskOpen, PlayAudio, SpeakTask, WriteTask } from "./tools/TaskCards";
 import { GrammarCard, KanjiCard, TableCard, WordCard } from "./tools/TeachingCards";
 
@@ -285,7 +286,7 @@ function SavedCard({ p }: { p: TP }) {
   if (r.tool === "show_table") return <TableCard args={r.content} />;
   return null;
 }
-const tools = {
+const rawTools = {
   present_quiz: (p: TP) => (
     <Answerable p={p}>
       <QuizCard args={p.args} result={p.result} status={p.status} addResult={p.addResult} />
@@ -316,6 +317,17 @@ const tools = {
   show_saved_card: (p: TP) => <SavedCard p={p} />,
   end_session: (p: TP) => <SessionSummary args={p.args} result={p.result} />,
 };
+/** every tool card renders inside its own error boundary */
+const tools = Object.fromEntries(
+  Object.entries(rawTools).map(([name, render]) => [
+    name,
+    (p: TP) => (
+      <ErrorBoundary key={p.toolCallId}>
+        {render(p)}
+      </ErrorBoundary>
+    ),
+  ]),
+) as typeof rawTools;
 
 const Text = ({ text }: { text: string }) => <p className="whitespace-pre-wrap text-[16px] leading-relaxed">{text}</p>;
 

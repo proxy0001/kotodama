@@ -214,6 +214,7 @@ login_attempts(ip PK, fails, locked_until)     -- 通行碼模式防暴力
 5. streamText（Vercel AI SDK 7）：instructions = [TEACHER_PROMPT (cache)] + [session context (cache，
    建立 session 時凍結，含長期記憶)]；tools；stopWhen = isStepCount(10)
 6. toUIMessageStream → 前端；onEnd 把新產生的 assistant 訊息存進 chat_messages；學生自由提問 → upsert 問答卡
+     串流中斷時產生到一半的工具呼叫（`input-streaming`）不存；前端每張卡片各有 ErrorBoundary，一張卡壞掉不會讓整頁空白
 7. 前端作答後 sendAutomaticallyWhen 自動送下一輪（只在 human tool 有結果時，避免迴圈）
 ```
 

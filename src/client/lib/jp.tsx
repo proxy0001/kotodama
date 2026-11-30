@@ -7,10 +7,12 @@ const KANJI = /[一-龯々]/g;
 /** Render Japanese segments with furigana according to the learner's setting. */
 export function JP({ segs, className = "", hideReadings = false }: { segs?: Seg[]; className?: string; hideReadings?: boolean }) {
   const { prefs, knownKanji } = usePrefs();
-  if (!segs?.length) return null;
+  // segments arrive incrementally while a card streams in — skip ones that aren't complete yet
+  const ok = (segs ?? []).filter((s): s is Seg => !!s && typeof s.t === "string");
+  if (!ok.length) return null;
   return (
     <span className={`jp ${className}`}>
-      {segs.map((s, i) => {
+      {ok.map((s, i) => {
         const kanji = s.t.match(KANJI) ?? [];
         const show =
           !hideReadings &&
@@ -38,8 +40,8 @@ export function JP({ segs, className = "", hideReadings = false }: { segs?: Seg[
 }
 
 /** Plain text spoken form: prefer reading for TTS accuracy */
-export const segSpeech = (segs?: Seg[]) => (segs ?? []).map((s) => s.r ?? s.t).join("");
-export const segPlain = (segs?: Seg[]) => (segs ?? []).map((s) => s.t).join("");
+export const segSpeech = (segs?: Seg[]) => (segs ?? []).map((s) => s?.r ?? s?.t ?? "").join("");
+export const segPlain = (segs?: Seg[]) => (segs ?? []).map((s) => s?.t ?? "").join("");
 
 export function SpeakButton({ text, className = "", label }: { text: string; className?: string; label?: string }) {
   const { prefs } = usePrefs();

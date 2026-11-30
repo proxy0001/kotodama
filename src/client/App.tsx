@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { User } from "../shared/types";
 import { CardsPage } from "./components/cards/CardsPage";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Learn } from "./components/Learn";
 import { Login } from "./components/Login";
 import { MapPill, MapSheet } from "./components/MapSheet";
@@ -45,7 +46,20 @@ function Shell({ me }: { me: User }) {
       </header>
       <main className="relative min-h-0 flex-1">
         <div className={tab === "learn" ? "h-full" : "hidden"}>
-          <Learn key={learnKey} />
+          <ErrorBoundary
+            fallback={
+              <div className="grid h-full place-items-center p-6 text-center text-muted">
+                <p>
+                  學習頁出了點問題。
+                  <button type="button" className="ml-1 underline" onClick={() => location.reload()}>
+                    重新整理
+                  </button>
+                </p>
+              </div>
+            }
+          >
+            <Learn key={learnKey} />
+          </ErrorBoundary>
         </div>
         {tab === "cards" && (
           <CardsPage

@@ -13,7 +13,7 @@ export function Examples({ examples }: { examples?: Example[] }) {
   if (!examples?.length) return null;
   return (
     <ul className="mt-3 space-y-2 border-t border-line pt-3">
-      {examples.map((e, i) => (
+      {examples.filter((e) => e && Array.isArray(e.jp)).map((e, i) => (
         <li key={i} className="flex items-start gap-1">
           <div className="flex-1">
             <div className="text-[17px] leading-loose">
@@ -83,14 +83,14 @@ export function GrammarCard({
       <div className="mt-1 text-lg">{args.meaning_zh}</div>
       {args.formation?.length ? (
         <div className="mt-3 flex flex-col gap-1.5">
-          {args.formation.map((f, i) => (
+          {args.formation.filter((f) => typeof f === "string").map((f, i) => (
             <FormulaLine key={i} text={f} />
           ))}
         </div>
       ) : null}
       {args.pitfalls_zh?.length ? (
         <ul className="mt-3 space-y-1 text-sm text-shu">
-          {args.pitfalls_zh.map((p, i) => (
+          {args.pitfalls_zh.filter(Boolean).map((p, i) => (
             <li key={i}>⚠ {p}</li>
           ))}
         </ul>
@@ -133,7 +133,7 @@ export function TableCard({
         <table className="w-full border-collapse text-[15px]">
           <thead>
             <tr>
-              {args.headers.map((h, i) => (
+              {args.headers.filter((h) => typeof h === "string").map((h, i) => (
                 <th key={i} className="border-b border-line px-2 py-1.5 text-left text-xs font-medium text-muted">
                   {h}
                 </th>
@@ -141,7 +141,7 @@ export function TableCard({
             </tr>
           </thead>
           <tbody>
-            {args.rows.map((r, i) => (
+            {args.rows.filter(Array.isArray).map((r, i) => (
               <tr key={i}>
                 {r.map((c, j) => (
                   <td key={j} className="jp border-b border-line/60 px-2 py-2">
