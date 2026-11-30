@@ -1,5 +1,5 @@
 // L1/L2/L3 knowledge navigation (docs/07). No vectors — tree outline + typed edges + tagged facts.
-import { BLUEPRINT, EDGES, FORMAT_SPEC, ITEM_BY_ID, ITEMS, UNITS, itemLabel, type Edge } from "../shared/curriculum";
+import { BLUEPRINT, EDGES, FAMILIES_OF, FORMAT_SPEC, ITEM_BY_ID, ITEMS, UNITS, itemLabel, type Edge } from "../shared/curriculum";
 import type { Item, SessionPlan } from "../shared/types";
 import type { ItemState } from "./engine/srs";
 
@@ -90,9 +90,17 @@ export function kbNode(id: string, overlay: LearnerOverlay | null) {
       };
     });
   const st = overlay?.states.get(id);
+  // families: the rest of the group to extend into (三 → 一〜十), with how the learner is doing on each
+  const families = (FAMILIES_OF.get(id) ?? []).map((f) => ({
+    id: f.id,
+    title: f.title,
+    note: f.note,
+    members: f.members.slice(0, 20).map((m) => ({ id: m, label: itemLabel(m), status: overlay?.states.get(m)?.status ?? "unseen" })),
+  }));
   return {
     fact: factOf(it),
     edges: rel,
+    ...(families.length ? { families } : {}),
     learner: st
       ? { status: st.status, mastery: Math.round(st.mastery * 100) / 100, last_outcome: st.last_outcome, lapses: st.lapses }
       : { status: "unseen" },
@@ -108,6 +116,8 @@ export function sessionKnowledge(plan: SessionPlan, overlay: LearnerOverlay) {
     return {
       format: f,
       title: s.title,
+      mondai: s.mondai,
+      instruction_jp: s.instruction_jp,
       stem: s.stem,
       answer: s.answer,
       distractors: s.distractors,

@@ -50,6 +50,7 @@ async function newSession(env: Env, userId: string, origin: SessionRow["origin"]
   const now = Date.now();
   // close the books on earlier sessions first, so the new context carries their journal entries
   await finalizeDigests(env.DB, userId, await sessionsWithoutDigest(env.DB, userId));
+  const prevId = await latestSession(env.DB, userId);
   const [states, profile, skillCounts] = await Promise.all([
     loadStates(env.DB, userId),
     getProfile(env.DB, userId),
@@ -66,10 +67,11 @@ async function newSession(env: Env, userId: string, origin: SessionRow["origin"]
     examDate: profile?.exam_date,
     scopeItemIds,
     recentSkillCounts: skillCounts,
+    seedSalt: `${userId}|${prevId ?? "-"}`, // different users / extra rounds get different exam samples
   });
   const date = today(env, now);
   const session: SessionRow = {
-    id: await sessionIdFor(userId, date, origin, await latestSession(env.DB, userId)),
+    id: await sessionIdFor(userId, date, origin, prevId),
     user_id: userId,
     date: plan.date,
     origin,

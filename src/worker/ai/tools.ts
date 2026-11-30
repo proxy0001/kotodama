@@ -7,6 +7,7 @@ import {
   exampleSchema,
   logPracticeInputSchema,
   playAudioInputSchema,
+  teachingPlanSchema,
   quizInputSchema,
   segSchema,
   speakInputSchema,
@@ -144,6 +145,15 @@ export function buildTools(ctx: ToolCtx, provider: AnthropicProvider): ToolSet {
       execute: async (input) => {
         await conceptCard("show_table", input.title_zh, input.item_ids ?? [], input);
         return ok;
+      },
+    }),
+    plan_teaching: tool({
+      description:
+        "Think before you lead (invisible to the student). Call it before tackling each new gap or concept, and again whenever the student's answers change the picture: what concept, the evidence, the exact next question and why, teaching points, examples, what to extend into (check kb_node families / extends / contrast), and how you'll check it in a different form. Then act on it.",
+      inputSchema: teachingPlanSchema,
+      execute: async (plan) => {
+        await db.prepare("UPDATE sessions SET teaching_plan=? WHERE id=? AND user_id=?").bind(JSON.stringify(plan), session.id, userId).run();
+        return { saved: true };
       },
     }),
     play_audio: tool({

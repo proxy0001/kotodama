@@ -106,6 +106,11 @@ export const quizInputSchema = z.object({
   ),
   item_ids: z.array(z.string()).min(1).max(3).describe("curriculum item ids this question tests"),
   instruction_zh: z.string().describe("一句話題目指示，例如「選出劃線字的讀音」"),
+  mondai: z.string().optional().describe("exam section label as on the real N5 paper, e.g. もんだい１ (from the spec)"),
+  instruction_jp: z
+    .string()
+    .optional()
+    .describe("the real-exam style Japanese direction from the spec (instruction_jp). Use it for exam-format questions so they look like the actual N5 test"),
   passage: z.array(segSchema).optional().describe("reading passage / notice (R1, R2, G3)"),
   audio_jp: z
     .string()
@@ -154,6 +159,26 @@ export const playAudioInputSchema = z.object({
   jp: z.array(segSchema).describe("Japanese to play (1–2 short sentences); script hidden until the student asks"),
   zh: z.string().optional().describe("translation shown with the script"),
 });
+/** the AI thinks before it leads (docs/02 §9): written before tackling each gap, invisible to the student */
+export const teachingPlanSchema = z.object({
+  concept_zh: z.string().describe("the concept to teach next, e.g. 「數字的讀法與音變（三百 = さんびゃく）」"),
+  item_ids: z.array(z.string()).max(6).describe("curriculum items this plan targets"),
+  evidence_zh: z.string().describe("why: what the student's answers showed (which question, what they chose, confidence)"),
+  next_question: z.object({
+    form: z.enum(["quiz", "listen", "speak", "write", "open", "chat"]),
+    idea_zh: z.string().describe("the exact question you will ask next"),
+    why_zh: z.string().describe("what this question will reveal or make them notice"),
+  }),
+  teach_points_zh: z.array(z.string()).max(3).describe("the core rule(s), short"),
+  examples: z.array(z.string()).max(3).describe("Japanese example sentences you plan to use"),
+  extend_to: z
+    .array(z.object({ item_id: z.string().optional(), idea_zh: z.string() }))
+    .max(3)
+    .describe("related points to extend into after it clicks (families / extends / contrast edges), e.g. 三 → 一〜十、三百"),
+  check_zh: z.string().describe("how you'll confirm it stuck — in a different form than the first question"),
+});
+export type TeachingPlan = z.infer<typeof teachingPlanSchema>;
+
 export const logPracticeInputSchema = z.object({
   item_ids: z.array(z.string()).min(1).max(3),
   skill: z.enum(SKILLS),
@@ -176,7 +201,7 @@ export interface GradedResult {
 
 export interface SessionPlan {
   date: string;
-  mode: "normal" | "kana_placement" | "cards_review";
+  mode: "normal" | "n5_diagnostic" | "kana_placement" | "cards_review";
   /** today's agenda (scope + priority, not a script): the AI picks order and form */
   probe: { item_id: string; format: Format; skill?: Skill; reason: "due" | "weak" | "new" | "scope" }[];
   recall: { item_id: string; format: Format }[];

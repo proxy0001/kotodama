@@ -153,7 +153,7 @@ kb_edges_learned(id PK, user_id, from_id, rel, to_id, note, created_at)  UNIQUE(
 
 -- Session 與連續對話（每人）
 sessions(id PK, user_id, date, origin, plan JSON, started_at, ended_at, summary,
-      digest /*學習日誌 02 §2.3*/, compact /*摺疊摘要*/, compact_upto /*第一個仍送原文的位置 = seq*10000+part 索引*/)
+      digest /*學習日誌 02 §2.3*/, teaching_plan /*AI 目前的教學計畫 02 §9*/, compact /*摺疊摘要*/, compact_upto /*第一個仍送原文的位置 = seq*10000+part 索引*/)
 chat_messages(seq INTEGER PK AUTOINCREMENT, id UNIQUE, user_id, session_id,
       role, parts JSON, created_at)            -- 一則一列；畫面依 seq 分頁
 

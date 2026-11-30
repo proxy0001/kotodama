@@ -80,6 +80,7 @@ export interface SessionRow {
   digest: string | null;
   compact: string | null;
   compact_upto: number | null;
+  teaching_plan?: string | null;
 }
 const parseSession = (r: any): SessionRow => ({ ...r, plan: JSON.parse(r.plan) });
 

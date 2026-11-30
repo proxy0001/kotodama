@@ -46,18 +46,57 @@ describe("srs", () => {
 });
 
 describe("planner", () => {
-  it("first session = kana placement spread over hiragana & katakana", () => {
+  // docs/02 §4.1 以終為始: the first meeting is a short N5 mock across the exam, not a kana-first textbook path
+  it("first session = N5 diagnostic across exam sections, kana only as a prerequisite check", () => {
     const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30" });
-    expect(plan.mode).toBe("kana_placement");
-    expect(plan.probe.length).toBe(4);
-    expect(plan.probe.every((p) => p.format === "K0")).toBe(true);
+    expect(plan.mode).toBe("n5_diagnostic");
+    expect(plan.probe.length).toBeGreaterThanOrEqual(6);
+    const types = plan.probe.map((p) => ITEMS.find((i) => i.id === p.item_id)!.type);
+    expect(types.filter((t) => t === "kana").length).toBeLessThanOrEqual(2);
+    const examSkills = new Set(plan.probe.filter((p) => p.format !== "K0").map((p) => p.skill));
+    expect(examSkills.size).toBeGreaterThanOrEqual(3); // e.g. 文字・語彙・文法・聽解
+    expect(new Set(plan.probe.map((p) => p.skill)).size).toBeGreaterThanOrEqual(4); // not only multiple-choice reading
   });
 
-  it("first meeting checks kana in different ways, not only multiple choice (01 §2 原則 12)", () => {
-    const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30", probeSize: 5 });
-    const skills = new Set(plan.probe.map((p) => p.skill));
-    expect(skills.size).toBeGreaterThanOrEqual(3);
-    expect([...skills]).toEqual(expect.arrayContaining(["kana", "choukai", "write"]));
+  it("the diagnostic is stable within a day and different on another day", () => {
+    const a = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30" });
+    const b = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30" });
+    const c = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-12-01" });
+    expect(a.probe).toEqual(b.probe);
+    expect(a.probe.map((p) => p.item_id)).not.toEqual(c.probe.map((p) => p.item_id));
+  });
+
+  it("start_level=kana: diagnostic without kana questions", () => {
+    const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30", startLevel: "kana" });
+    expect(plan.mode).toBe("n5_diagnostic");
+    const types = plan.probe.map((p) => ITEMS.find((i) => i.id === p.item_id)!.type);
+    expect(types).not.toContain("kana");
+    expect(types).toContain("grammar");
+  });
+
+  it("new content is drawn from the whole N5 range, not in textbook unit order", () => {
+    const states = new Map<string, ItemState>();
+    for (const it of ITEMS.filter((i) => i.type === "kana")) states.set(it.id, assumeKnown(newState(it.id, NOW), NOW));
+    const units = new Set<string>();
+    for (const d of ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]) {
+      const plan = buildPlan({ items: ITEMS, states, now: NOW, date: d });
+      for (const p of plan.probe) {
+        const it = ITEMS.find((i) => i.id === p.item_id)!;
+        if (it.type === "grammar" && it.unit) units.add(it.unit);
+      }
+    }
+    expect(units.size).toBeGreaterThanOrEqual(3);
+    expect([...units].some((u) => Number(u.slice(1)) >= 8)).toBe(true); // later "chapters" show up early
+  });
+
+  it("while kana are weak, they share the slots but a real exam question is always included", () => {
+    const k = ITEMS.find((i) => i.type === "kana")!;
+    const states = new Map<string, ItemState>([[k.id, newState(k.id, NOW)]]);
+    states.set(k.id, { ...states.get(k.id)!, status: "learning" });
+    const plan = buildPlan({ items: ITEMS, states, now: NOW, date: "2026-12-01" });
+    const formats = plan.probe.map((p) => p.format);
+    expect(formats).toContain("K0");
+    expect(formats.some((f) => f !== "K0")).toBe(true);
   });
 
   it("suggested skill rotates to what this item has been practised least", () => {
@@ -103,15 +142,6 @@ describe("planner", () => {
     expect(plan.probe[0].item_id).toBe(hira[0].id);
   });
 
-  it("start_level=kana skips kana entirely on a fresh learner", () => {
-    const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30", startLevel: "kana" });
-    expect(plan.mode).toBe("normal");
-    const types = plan.probe.map((p) => ITEMS.find((i) => i.id === p.item_id)!.type);
-    expect(types).not.toContain("kana");
-    expect(types).toContain("grammar");
-  });
-
-  // docs/02 §4.2 — exam date / cram
   it("daysToExam handles unset, past and future dates", () => {
     expect(daysToExam("2026-11-30", null)).toBeNull();
     expect(daysToExam("2026-11-30", "2026-11-29")).toBeNull();

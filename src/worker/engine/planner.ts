@@ -1,4 +1,5 @@
 import type { Format, Item, SessionPlan, Skill, StartLevel } from "../../shared/types";
+import { FORMAT_SPEC } from "../../shared/curriculum";
 import { CRAM_DAYS, daysToExam, FORMAT_SKILL } from "../../shared/types";
 import type { ItemState } from "./srs";
 
@@ -11,6 +12,7 @@ export interface PlanInput {
   probeSize?: number;
   priorityUnit?: string | null;
   scopeItemIds?: string[]; // cards review
+  seedSalt?: string; // varies the exam sampling (e.g. per user / extra round)
   recentSkillCounts?: Partial<Record<Skill, number>>; // last 7 days attempts per skill
   startLevel?: StartLevel; // docs/02 §4.1
   examDate?: string | null; // YYYY-MM-DD
@@ -67,6 +69,62 @@ export function coverage(items: Item[], states: Map<string, ItemState>): number 
   return items.filter((i) => (states.get(i.id)?.mastery ?? 0) >= 0.3).length / items.length;
 }
 
+// ---------- 以終為始: sample new content from the whole N5 exam, not in textbook order (docs/02 §4.1) ----------
+/** real JLPT N5 sections in exam order; sampling rotates so every section keeps coming up */
+const EXAM_FORMATS: Format[] = ["V1", "G1", "V3", "L4", "G2", "R1", "V2", "V4", "L3", "G3", "L1", "R2"];
+const hasKanji = (s: string) => /[一-龯]/.test(s);
+
+/** deterministic per day (same date → same plan), different across days */
+function rng(seed: string) {
+  let h = 2166136261;
+  for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return ((h ^= h >>> 16) >>> 0) / 4294967296;
+  };
+}
+
+/** items a format can test (official spec item_types; reading/writing-kanji formats need a word with kanji) */
+function eligible(items: Item[], f: Format): Item[] {
+  const types = new Set(FORMAT_SPEC.get(f)?.item_types ?? []);
+  return items.filter((i) => types.has(i.type) && ((f !== "V1" && f !== "V2") || i.type === "kanji" || hasKanji(i.jp)));
+}
+
+/**
+ * `n` new items in real exam formats, spread across sections: the least-practised skill goes first,
+ * items drawn from the whole N5 pool (any unit). priorityUnit narrows grammar picks.
+ */
+export function examPicks(
+  items: Item[],
+  states: Map<string, ItemState>,
+  n: number,
+  opts: { seed: string; taken?: Set<string>; recentSkillCounts?: Partial<Record<Skill, number>>; priorityUnit?: string | null },
+): { item: Item; format: Format }[] {
+  const rand = rng(opts.seed);
+  const counts = opts.recentSkillCounts ?? {};
+  const start = Math.floor(rand() * EXAM_FORMATS.length);
+  const order = EXAM_FORMATS.map((_, k) => EXAM_FORMATS[(start + k) % EXAM_FORMATS.length]).sort(
+    (a, b) => (counts[FORMAT_SKILL[a]] ?? 0) - (counts[FORMAT_SKILL[b]] ?? 0),
+  );
+  const taken = new Set(opts.taken ?? []);
+  const out: { item: Item; format: Format }[] = [];
+  const usedSkills = new Set<Skill>();
+  for (let round = 0; out.length < n && round < 3; round++)
+    for (const f of order) {
+      if (out.length >= n) break;
+      if (round === 0 && usedSkills.has(FORMAT_SKILL[f])) continue; // one per section first
+      let pool = eligible(items, f).filter((i) => !taken.has(i.id) && !isSeen(states.get(i.id)) && i.type !== "kana");
+      if (opts.priorityUnit && pool.some((i) => i.unit === opts.priorityUnit)) pool = pool.filter((i) => i.type !== "grammar" || i.unit === opts.priorityUnit);
+      if (!pool.length) continue;
+      const item = pool[Math.floor(rand() * pool.length)];
+      taken.add(item.id);
+      usedSkills.add(FORMAT_SKILL[f]);
+      out.push({ item, format: f });
+    }
+  return out;
+}
+
 export function buildPlan(input: PlanInput): SessionPlan {
   const { items, states, now, date } = input;
   const probeSize = input.probeSize ?? 4;
@@ -83,6 +141,12 @@ export function buildPlan(input: PlanInput): SessionPlan {
     const st = states.get(item.id);
     chosen.push({ item_id: item.id, format: pickFormat(item, st, prefer), skill: suggestSkill(item, st, prefer), reason });
   };
+  const addExam = (item: Item, format: Format, reason: SessionPlan["probe"][number]["reason"]) => {
+    if (taken.has(item.id) || chosen.length >= probeSize) return;
+    taken.add(item.id);
+    chosen.push({ item_id: item.id, format, skill: FORMAT_SKILL[format], reason });
+  };
+  const examOpts = { seed: `${date}|${input.seedSalt ?? ""}`, taken, recentSkillCounts: input.recentSkillCounts, priorityUnit: input.priorityUnit };
 
   // ---- cards review: scope only ----
   if (input.scopeItemIds?.length) {
@@ -96,16 +160,22 @@ export function buildPlan(input: PlanInput): SessionPlan {
 
   const hira = items.filter((i) => i.unit === "U00");
   const kata = items.filter((i) => i.unit === "U01");
-  const kanaSeenAny = [...hira, ...kata].some((i) => isSeen(states.get(i.id)));
+  const anySeen = [...states.values()].some((s) => isSeen(s));
 
-  // ---- first contact: kana placement (spread across the syllabary) ----
-  if (!kanaSeenAny && startLevel === "auto") {
-    const pick = (arr: Item[], n: number) =>
-      Array.from({ length: n }, (_, k) => arr[Math.floor(((k + 0.5) * arr.length) / n)]);
-    // vary how kana are checked from the very first meeting: read, hear, write, say
-    const forms: Skill[] = ["kana", "choukai", "write", "kana", "speak"];
-    [...pick(hira, 3), ...pick(kata, 2)].forEach((it, i) => add(it, "new", forms[i]));
-    return { date, mode: "kana_placement", probe: chosen, recall: [], focus_unit: "U00", minutes, days_to_exam };
+  // ---- first contact: a short N5 mock exam (以終為始) — what you get wrong is what we teach ----
+  if (!anySeen && startLevel !== "zero") {
+    const size = Math.max(probeSize, 6);
+    const room = () => size - chosen.length;
+    const addD = (it: Item, f: Format) => chosen.length < size && !taken.has(it.id) && (taken.add(it.id), chosen.push({ item_id: it.id, format: f, skill: FORMAT_SKILL[f], reason: "new" }));
+    if (startLevel === "auto") {
+      // kana only as the prerequisite for reading the exam: one hiragana by sight, one katakana by ear
+      addD(hira[Math.floor(hira.length * 0.4)], "K0");
+      chosen[chosen.length - 1].skill = "kana";
+      addD(kata[Math.floor(kata.length * 0.6)], "K0");
+      chosen[chosen.length - 1].skill = "choukai";
+    }
+    for (const { item, format } of examPicks(items, states, room(), examOpts)) addD(item, format);
+    return { date, mode: "n5_diagnostic", probe: chosen, recall: [], focus_unit: null, minutes, days_to_exam };
   }
 
   // ---- A. due reviews ----
@@ -123,36 +193,25 @@ export function buildPlan(input: PlanInput): SessionPlan {
     .sort((a, b) => b.s!.lapses - a.s!.lapses);
   for (const { i } of weak.slice(0, cram ? probeSize - 1 : 1)) add(i, "weak");
 
-  // ---- C. frontier (new content — tested before taught) ----
-  const frontier: Item[] = [];
+  // ---- C. frontier: new content tested before taught, drawn from the whole N5 exam (以終為始) ----
   const unseen = (arr: Item[]) => arr.filter((i) => !isSeen(states.get(i.id))).sort((a, b) => a.ord - b.ord);
   let focus: string | null = null;
   const skipKana = startLevel === "kana";
+  const newSlots = Math.max(1, probeSize - chosen.length);
+  // kana are the one true prerequisite (you can't read the exam without them): while weak, they share the slots
+  const kanaFrontier: Item[] = [];
   if (!skipKana && coverage(hira, states) < 0.8) {
-    frontier.push(...unseen(hira).slice(0, 3));
+    kanaFrontier.push(...unseen(hira).slice(0, 2));
     focus = "U00";
   } else if (!skipKana && coverage(kata, states) < 0.8) {
-    frontier.push(...unseen(kata).slice(0, 2));
-    frontier.push(...unseen(items.filter((i) => i.type === "vocab")).slice(0, 1));
+    kanaFrontier.push(...unseen(kata).slice(0, 2));
     focus = "U01";
-  } else {
-    const grammar = items.filter((i) => i.type === "grammar");
-    const g = input.priorityUnit
-      ? unseen(grammar.filter((i) => i.unit === input.priorityUnit))
-      : unseen(grammar);
-    if (g[0]) {
-      frontier.push(g[0]);
-      focus = g[0].unit;
-    }
-    frontier.push(...unseen(items.filter((i) => i.type === "vocab")).slice(0, 2));
-    const kanjiSeen = items.filter((i) => i.type === "kanji" && isSeen(states.get(i.id))).length;
-    const vocabSeen = items.filter((i) => i.type === "vocab" && isSeen(states.get(i.id))).length;
-    if (kanjiSeen * 6 <= vocabSeen) frontier.push(...unseen(items.filter((i) => i.type === "kanji")).slice(0, 1));
   }
-  const newSlots = Math.max(1, probeSize - chosen.length);
-  for (const it of frontier.slice(0, newSlots)) add(it, "new");
-  // still room (e.g. nothing due yet) → more frontier
-  for (const it of frontier) add(it, "new");
+  const kanaSlots = kanaFrontier.length ? Math.max(1, newSlots - 1) : 0;
+  for (const it of kanaFrontier.slice(0, kanaSlots)) add(it, "new");
+  // always at least one real exam-format question, even in the kana phase
+  const examN = Math.max(1, probeSize - chosen.length);
+  for (const { item, format } of examPicks(items, states, examN, examOpts)) addExam(item, format, "new");
 
   // ---- D. skill balance: force one listening question if under-practised ----
   const counts = input.recentSkillCounts ?? {};

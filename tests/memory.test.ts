@@ -124,6 +124,16 @@ describe("journal", () => {
     expect(d).toContain("要補：");
     expect(d).toContain("小結：に 的存在用法搞懂了");
   });
+  it("the journal keeps where the teacher was heading", () => {
+    const d = sessionDigest(
+      { date: "2026-12-01", origin: "daily", summary: null, teaching_plan: JSON.stringify({ concept_zh: "數字音變", extend_to: [{ idea_zh: "三百 さんびゃく" }] }) },
+      [],
+      [],
+      [],
+    );
+    expect(d).toContain("最後的教學計畫：數字音變（下一步延伸：三百 さんびゃく）");
+  });
+
   it("digest of a span lists results and what the student said", () => {
     const d = digestMessages([user(1, "為什麼是に"), quiz(2, "output-available", "known")]);
     expect(d).toContain("學生說：「為什麼是に」");

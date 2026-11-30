@@ -32,6 +32,7 @@ export function digestMessages(messages: Msg[]): string {
   const asked: string[] = [];
   const results: string[] = [];
   const taught: string[] = [];
+  const plans: string[] = [];
   for (const m of messages) {
     if (m.role === "user") {
       const t = textOf(m);
@@ -42,7 +43,9 @@ export function digestMessages(messages: Msg[]): string {
       const name = toolName(p);
       if (!name) continue;
       const input = (p as any).input ?? {};
-      if (name === "ask_open") {
+      if (name === "plan_teaching") {
+        if (input.concept_zh) plans.push(String(input.concept_zh));
+      } else if (name === "ask_open") {
         const a = (p as any).output?.text;
         results.push(`問「${String(input.prompt_zh ?? "").slice(0, 24)}」→ ${a ? `「${String(a).slice(0, 30)}」` : "未作答"}`);
       } else if (name === "present_quiz" || name === "speak_task" || name === "write_task") {
@@ -58,6 +61,7 @@ export function digestMessages(messages: Msg[]): string {
   const lines: string[] = [];
   if (results.length) lines.push(`作答：${results.join("、")}`);
   if (taught.length) lines.push(`教過：${[...new Set(taught)].join("、")}`);
+  if (plans.length) lines.push(`教學計畫：${plans.join(" → ")}`);
   if (asked.length) lines.push(`學生說：${asked.map((a) => `「${a}」`).join("、")}`);
   return lines.join("\n") || "（閒聊）";
 }
@@ -164,7 +168,7 @@ export function buildModelWindow(all: Msg[], session: Pick<SessionRow, "compact"
 
 /** learning-journal entry for a finished session (docs/02 §2.3) */
 export function sessionDigest(
-  s: Pick<SessionRow, "date" | "origin" | "summary">,
+  s: Pick<SessionRow, "date" | "origin" | "summary"> & { teaching_plan?: string | null },
   attempts: Pick<AttemptRow, "item_ids" | "outcome" | "purpose">[],
   cardTitles: string[],
   questions: string[],
@@ -180,6 +184,13 @@ export function sessionDigest(
   if (cardTitles.length) parts.push(`教過：${cardTitles.slice(0, 6).join("、")}`);
   if (questions.length) parts.push(`問過：${questions.slice(0, 4).map((q) => `「${q.slice(0, 30)}」`).join("、")}`);
   if (s.summary) parts.push(`小結：${s.summary}`);
+  // where the teacher was heading, so the next round can pick it up
+  try {
+    const plan = s.teaching_plan ? JSON.parse(s.teaching_plan) : null;
+    if (plan?.concept_zh) parts.push(`最後的教學計畫：${plan.concept_zh}${plan.extend_to?.length ? `（下一步延伸：${plan.extend_to.map((e: any) => e.idea_zh).join("、")}）` : ""}`);
+  } catch {
+    /* ignore malformed */
+  }
   return parts.join("；");
 }
 

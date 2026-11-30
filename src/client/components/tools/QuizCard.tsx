@@ -79,9 +79,19 @@ export function QuizCard({ args, result, status, addResult, onLocalAnswer }: Pro
   return (
     <div className={`animate-in my-2 rounded-2xl border border-line bg-card p-4 shadow-sm ${answered ? (wasCorrect ? "pop" : "shake") : ""}`}>
       <div className="mb-2 flex items-center justify-between text-xs text-muted">
-        <span className="rounded-full bg-paper px-2 py-0.5">{PURPOSE_BADGE[args.purpose ?? "probe"]}</span>
-        <span>{args.instruction_zh}</span>
+        <span className="rounded-full bg-paper px-2 py-0.5">
+          {PURPOSE_BADGE[args.purpose ?? "probe"]}
+          {args.mondai ? `・${args.mondai}` : ""}
+        </span>
+        {!args.instruction_jp && <span>{args.instruction_zh}</span>}
       </div>
+      {args.instruction_jp && (
+        // real N5 paper style: the Japanese direction, with the Chinese gist underneath
+        <div className="mb-3 border-l-2 border-line pl-2">
+          <p className="jp text-[13px] leading-relaxed">{args.instruction_jp}</p>
+          <p className="mt-0.5 text-xs text-muted">{args.instruction_zh}</p>
+        </div>
+      )}
 
       {args.passage?.length ? (
         <div className="mb-3 whitespace-pre-wrap rounded-xl bg-paper p-3 text-[17px] leading-loose">

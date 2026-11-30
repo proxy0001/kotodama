@@ -155,6 +155,23 @@ for (const [from, rel, to, note] of curated) {
 const kanjiSet = new Set(kanjiItems.map((k) => k.jp));
 for (const v of vocabItems)
   for (const ch of new Set(v.jp)) if (kanjiSet.has(ch)) edges.push({ from: v.id, rel: "uses", to: `j.${ch}`, note: "" });
+// ---------- families: concept groups for extension teaching (三 → 一〜十, docs/07) ----------
+const famSrc = JSON.parse(readFileSync(src("families-n5.json"), "utf8")).families;
+const unresolved = [];
+const families = famSrc.map((f) => {
+  const members = [];
+  for (const m of f.members) {
+    const [jp, kind] = m.split(":");
+    let ids = [];
+    if (kind !== "v" && [...jp].length === 1 && kanjiSet.has(jp)) ids = [`j.${jp}`];
+    if (!ids.length) ids = vocabItems.filter((v) => v.jp === jp).map((v) => v.id);
+    if (!ids.length) ids = vocabItems.filter((v) => v.reading === jp).map((v) => v.id);
+    if (!ids.length) unresolved.push(`${f.id}:${m}`);
+    for (const id of ids) if (!members.includes(id)) members.push(id);
+  }
+  return { id: f.id, title: f.title, note: f.note, members };
+});
+if (unresolved.length) console.log(`families: unresolved ${unresolved.join(", ")}`);
 // unit chain
 for (let i = 1; i < units.length; i++) edges.push({ from: units[i - 1].id, rel: "prereq", to: units[i].id, note: "" });
 
@@ -164,7 +181,7 @@ const blueprint = JSON.parse(readFileSync(src("blueprint-n5.json"), "utf8"));
 mkdirSync(new URL("../content/n5/", import.meta.url), { recursive: true });
 writeFileSync(
   new URL("../content/n5/curriculum.json", import.meta.url),
-  JSON.stringify({ version: 2, units, items, edges, blueprint }),
+  JSON.stringify({ version: 3, units, items, edges, families, blueprint }),
 );
 console.log(
   `units=${units.length} kana=${kanaItems.length} kanji=${kanjiItems.length} vocab=${vocabItems.length} grammar=${grammarItems.length} edges=${edges.length} (dropped ${dropped})`,

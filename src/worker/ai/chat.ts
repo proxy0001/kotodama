@@ -67,6 +67,8 @@ export async function buildSessionContext(env: Env, session: SessionRow) {
 
 /** one-line steering for the AI depending on the plan / first contact (docs/02 §4) */
 function modeHint(plan: SessionPlan, profile: Profile | null, firstContact: boolean): string | undefined {
+  if (plan.mode === "n5_diagnostic")
+    return "第一次見面（以終為始）：不要問學生想從哪裡開始，直接用清單做一次 N5 小試考——題目照正式考試的形式（mondai、instruction_jp、四個選項），文字語彙、文法、聽解都有，中間穿插一兩題用說的或寫的。開場一句話說明「先考一下看看你哪裡不熟，再從那裡教」以及答題時要選把握度。試考答錯不講解，全部考完 show_probe_result，再用 plan_teaching 針對最重要的弱點開始教。";
   if (plan.mode === "kana_placement")
     return "第一次見面：用清單裡的假名快速確認程度，形式照建議 skill 輪流（看字選讀音、聽音寫假名、念出來…），不要全是選擇題。全部確定答對 → 直接進入 N5 內容；有錯 → 從平假名開始。開場時一句話說明「先考再教、答題時選把握度、隨時可以用說的回答」的玩法。";
   if (plan.mode === "cards_review") return "學生從卡片頁挑了這些內容要複習：直接出題（purpose=review），錯的再教。";

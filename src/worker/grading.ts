@@ -169,10 +169,14 @@ export async function gradeMessages(messages: any[], ctx: GradeCtx): Promise<boo
     }
   }
 
-  // kana placement: all probe kana known with certainty → skip kana units
-  if (ctx.plan.mode === "kana_placement") {
+  // first meeting: kana checks all known for sure (and, in the N5 diagnostic, actually reading exam questions right)
+  // → treat the syllabaries as known instead of drilling them (docs/02 §4.1)
+  if (ctx.plan.mode === "kana_placement" || ctx.plan.mode === "n5_diagnostic") {
     const kanaProbe = ctx.attempts.filter((a) => a.purpose === "probe" && a.format === "K0");
-    if (kanaProbe.length >= ctx.plan.probe.length && kanaProbe.every((a) => a.outcome === "known")) {
+    const plannedKana = ctx.plan.probe.filter((p) => p.format === "K0").length;
+    const examRight = ctx.attempts.filter((a) => a.purpose === "probe" && a.format !== "K0" && (a.outcome === "known" || a.outcome === "inferred")).length;
+    const enough = ctx.plan.mode === "kana_placement" ? kanaProbe.length >= ctx.plan.probe.length : plannedKana > 0 && kanaProbe.length >= plannedKana && examRight >= 2;
+    if (enough && kanaProbe.every((a) => a.outcome === "known")) {
       const already = ITEMS.filter((i) => i.type === "kana").every((i) => (ctx.states.get(i.id)?.mastery ?? 0) > 0.3);
       if (!already)
         for (const it of ITEMS.filter((i) => i.type === "kana")) {

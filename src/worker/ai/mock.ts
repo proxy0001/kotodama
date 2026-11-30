@@ -23,6 +23,8 @@ const QUIZZES = [
     purpose: "probe",
     item_ids: ["g.ni-existence"],
     instruction_zh: "選出正確的助詞",
+    mondai: "もんだい１",
+    instruction_jp: "（　）に 何を 入れますか。１・２・３・４から いちばん いい ものを 一つ えらんで ください。",
     stem: [{ t: "つくえの うえ" }, { t: "＿＿", u: true }, { t: " ほんが あります。" }],
     choices: ["に", "で", "を", "へ"],
     answer_index: 0,
@@ -99,8 +101,22 @@ function next(prompt: any[]): any[] {
       });
     }
     case "log_practice":
-      return chunks("下一題。", { name: "present_quiz", input: QUIZZES[1] });
+      return chunks("下一題。", { name: "present_quiz", input: QUIZZES[2] }); // exam-style (もんだい + instruction_jp)
     case "show_probe_result":
+      return chunks(null, {
+        name: "plan_teaching",
+        input: {
+          concept_zh: "存在句的地點用「に」",
+          item_ids: ["g.ni-existence"],
+          evidence_zh: "（mock）試考時存在句的助詞沒有把握",
+          next_question: { form: "open", idea_zh: "桌上有書，日文怎麼說？", why_zh: "看他會不會自己用に" },
+          teach_points_zh: ["場所 に N が あります／います"],
+          examples: ["つくえの うえに ほんが あります。"],
+          extend_to: [{ item_id: "g.de-place", idea_zh: "對比：動作地點用で" }],
+          check_zh: "最後用重組題確認",
+        },
+      });
+    case "plan_teaching":
       return chunks("今天就搞懂「に」表示存在的地點。", {
         name: "show_grammar_card",
         input: {
