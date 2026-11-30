@@ -240,7 +240,7 @@ login_attempts(ip PK, fails, locked_until)     -- 通行碼模式防暴力
 
 ## 7. PWA
 - `manifest.webmanifest`：name、icons（192/512/maskable）、`display: standalone`、`theme_color #1F3A5F`、`lang: zh-TW`。
-- SW（`vite.config.ts`）：App shell precache；`/api/cards` 用 NetworkFirst（最近 50 個回應）；Google Fonts CacheFirst；其他 `/api/*` 不快取。
+- SW（`vite.config.ts`）：頁面（index.html）**不 precache**，導覽一律 NetworkFirst（有網路就是最新部署，重新整理一次就換新版；離線用上次的副本）；JS/CSS 等帶 hash 的檔案 precache；`/api/cards` 用 NetworkFirst（最近 50 個回應）；Google Fonts CacheFirst；其他 `/api/*` 不快取。
 - iOS：`apple-touch-icon`、`apple-mobile-web-app-capable`、safe-area insets。
 
 ## 8. 安全

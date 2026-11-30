@@ -28,8 +28,15 @@ export default defineConfig({
         ],
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//],
+        // the page itself is never served stale: online → always the latest deploy, offline → last copy (docs/03 §7)
+        globIgnores: ["**/index.html"],
+        navigateFallback: null,
         runtimeCaching: [
+          {
+            urlPattern: ({ request, url }) => request.mode === "navigate" && !url.pathname.startsWith("/api/"),
+            handler: "NetworkFirst",
+            options: { cacheName: "pages", networkTimeoutSeconds: 4, expiration: { maxEntries: 5 } },
+          },
           {
             urlPattern: ({ url }) => url.pathname.startsWith("/api/cards"),
             handler: "NetworkFirst",
