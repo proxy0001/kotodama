@@ -160,6 +160,43 @@ export interface SessionPlan {
   recall: { item_id: string; format: Format }[];
   focus_unit: string | null;
   minutes: number;
+  days_to_exam?: number | null;
+  /** frozen AI session context (built once at session creation, prompt-cache friendly) */
+  context?: string;
+}
+
+// ---------- conversation control ----------
+/** hidden user turn that makes the AI open the session (docs/03 §5.1) */
+export const START_TOKEN = "⟨開始⟩";
+/** control turns start with ⟨ — never shown, never turned into Q&A cards */
+export const isControlText = (text: string) => text.startsWith("⟨");
+/** tools the student answers in the UI; at most one per turn (CLAUDE.md) */
+export const HUMAN_TOOLS = ["present_quiz", "speak_task", "write_task"] as const;
+
+// ---------- learner settings (docs/01 §7.5) ----------
+export type StartLevel = "auto" | "zero" | "kana";
+/** exam within this many days (inclusive) → cram mode (docs/02 §4.2) */
+export const CRAM_DAYS = 14;
+
+export const profilePatchSchema = z
+  .object({
+    daily_minutes: z.number().int().min(3).max(60),
+    furigana_mode: z.enum(["all", "unlearned", "none"]),
+    voice_mode: z.union([z.literal(0), z.literal(1)]),
+    tts_rate: z.number().min(0.5).max(1.5),
+    priority_unit: z.string().max(10).nullable(),
+    start_level: z.enum(["auto", "zero", "kana"]),
+    exam_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  })
+  .partial()
+  .strict();
+export type Profile = Required<z.infer<typeof profilePatchSchema>>;
+
+/** whole days from `date` to `examDate` (both YYYY-MM-DD); null if unset, invalid or past */
+export function daysToExam(date: string, examDate?: string | null): number | null {
+  if (!examDate || !/^\d{4}-\d{2}-\d{2}$/.test(examDate)) return null;
+  const d = Math.round((Date.parse(examDate) - Date.parse(date)) / 86400_000);
+  return Number.isFinite(d) && d >= 0 ? d : null;
 }
 
 export interface CardRow {
@@ -173,4 +210,18 @@ export interface CardRow {
   front: unknown;
   back: unknown;
   created_at: number;
+}
+
+// ---------- API shapes shared by worker & client ----------
+export interface User {
+  email: string;
+  name?: string;
+  picture?: string;
+}
+
+export interface MapView {
+  readiness: number; // 0..1
+  estimated_score: number; // /180
+  units: { id: string; title: string; description: string; progress: number; seen: number; total: number }[];
+  pools: { type: ItemType; label: string; progress: number; seen: number; total: number }[];
 }

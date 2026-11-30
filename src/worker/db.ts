@@ -1,5 +1,5 @@
 import type { Edge } from "../shared/curriculum";
-import type { CardRow, Outcome, SessionPlan, Skill } from "../shared/types";
+import type { CardRow, Outcome, Profile, SessionPlan, Skill } from "../shared/types";
 import type { ItemState } from "./engine/srs";
 
 export interface Env {
@@ -47,13 +47,6 @@ export function upsertStateStmt(db: D1Database, s: ItemState) {
 }
 
 // ---------- profile ----------
-export interface Profile {
-  daily_minutes: number;
-  furigana_mode: "all" | "unlearned" | "none";
-  voice_mode: number;
-  tts_rate: number;
-  priority_unit: string | null;
-}
 export const getProfile = (db: D1Database) => db.prepare("SELECT * FROM learner_profile WHERE id=1").first<Profile>();
 
 // ---------- sessions ----------

@@ -1,6 +1,6 @@
 # 02 · 學習引擎：地圖、記憶、出題、教學
 
-> 狀態：Draft v0.1 ・ 2026-11-30
+> 狀態：v0.2（與程式同步）・ 2026-11-30
 > 核心決策：**「教什麼、何時考」由程式決定（可預測、可測試）；「怎麼考、怎麼教」由 Claude 決定（有彈性、有溫度）。**
 
 ---
@@ -87,6 +87,15 @@ content/n5/
 
 ## 4. Session Planner（程式決定）
 
+### 4.1 第一次見面（依設定「我的程度」，01 §7.5）
+| start_level | 條件 | 行為 |
+|-------------|------|------|
+| `auto`（預設） | 假名一個都沒見過 | `mode=kana_placement`：平假名 3 + 片假名 2，平均分散 |
+| `zero` | — | 不做分級，`mode=normal`，前緣從平假名第一個開始 |
+| `kana` | — | 不做分級、跳過假名約束，前緣直接是 N5 文法/語彙/漢字 |
+
+### 4.2 一般 Session
+
 Session 開始時，Worker 依下列規則組出 `SessionPlan`（JSON），作為 system 訊息交給 Claude：
 
 ```
@@ -102,6 +111,8 @@ probe_size = 4（3–5）
 約束：
   - 同一 Session 新 item ≤ 5（避免過載）
   - 假名未完成前（U00/U01 mastery < 0.8）只排假名 + 簡單語彙
+    （程度設為「已會假名」時跳過此約束，假名只會因到期/弱點出現）
+  - 衝刺模式（考試日期在 14 天內，含當天）：A、B 優先，最多可佔到 probe_size − 1；C 只補剩下的空位（至少 1 項）。複習夠多時，新內容就只有 1 項
   - 使用者指定「優先學這個」→ C 改從該單元取
 
 輸出：
@@ -110,7 +121,8 @@ probe_size = 4（3–5）
   recall_slots: [{ item_id, after_task: 2 }],      // 中途回想插題
   focus_unit: "U05",
   notes: [...learner_notes],
-  time_budget_min: 12
+  time_budget_min: 12,
+  days_to_exam: 30 | null                        // 有設考試日期才有
 }
 ```
 
@@ -122,52 +134,51 @@ probe_size = 4（3–5）
 
 ### 5.1 System prompt 結構（利於 prompt caching）
 ```
-[1] 固定：角色、教學法（沈伯洋流程 + 蘇格拉底引導）、語言規則、UI 使用規則   ← cache
-[2] 固定：N5 課綱摘要（單元與文法清單）                                       ← cache
-[3] 每 Session：SessionPlan + learner snapshot + notes                    （mid-conversation system message）
-[4] 對話歷史
+[1] TEACHER_PROMPT（src/worker/ai/prompt.ts）：角色、教學法、語言與 UI 規則      ← cache，byte-stable
+[2] Session context：SessionPlan + 題型規格 + 概念節點 + 教師筆記 + mode_hint  ← cache，建立 session 時凍結
+[3] 對話歷史（作答結果以伺服器 graded 取代，第一次判分後凍結）
 ```
+即時進度（任務清單）掛在最新 tool output 的 `graded` 上，不改 [1][2]，避免破壞快取前綴。
 語言規則：說明用**繁體中文**，日文例句一律附振假名資料（由 tool 結構化輸出，不寫在純文字裡）。純文字訊息 ≤ 3 行，其餘透過 UI tools。
 
-### 5.2 工具清單
+### 5.2 工具清單（`src/worker/ai/tools.ts`）
 
-**顯示 / 互動工具（前端渲染，assistant-ui toolkit）**
-| Tool | 類型 | 輸入（strict schema） | 回傳給 Claude |
-|------|------|---------------------|--------------|
-| `present_quiz` | human | `{ question_id?, format, item_ids[], stem, stem_ruby, choices[], answer_index, audio_script?, explanation_brief }` | `{ choice, correct, confidence, latency_ms }` |
-| `present_reorder` | human | `{ blocks[], answer_order[], star_position }` | 同上 |
-| `speak_task` | human | `{ target_jp, target_reading, prompt_zh }` | `{ transcript, similarity }` |
-| `write_task` | human | `{ prompt_zh, accept[] }` | `{ text, correct }` |
-| `show_word_card` / `show_kanji_card` / `show_grammar_card` | display | 對應內容 | `{ shown: true }` |
-| `show_compare_table` / `show_conjugation_table` | display | 表格資料 | `{ shown: true }` |
-| `show_example` | display | `{ jp, ruby[], zh }` | `{ shown: true }` |
-| `mini_dialog` | human | `{ scenario, turns[] }` | 使用者每輪回應 |
-| `show_probe_result` | display | `{ known[], inferred[], tasks[] }` | `{ shown: true }` |
-| `complete_task` | backend | `{ item_id, evidence }` | 更新任務清單 |
-| `end_session` | backend | `{ summary, mastered[], new_notes[] }` | 寫筆記、結束 |
+**human（不寫 execute，學生在 UI 作答；每回合最多一個，且必須是回合最後一個動作）**
+| Tool | 輸入重點 | 判分後回給 Claude |
+|------|---------|------------------|
+| `present_quiz` | `format`（題型代碼，含 G2 ★重組）、`purpose`（probe/check/recall/review）、`item_ids`、`stem`（Seg[]）、`choices`、`answer_index`、`answer_order?`、`audio_jp?`、`passage?`、`explanation_zh` | `GradedResult`：對錯、把握度、outcome、是否需要教、剩餘任務 |
+| `speak_task` | 目標句（Seg[]）、`mode`（shadow 跟讀 / respond 回答） | 同上（依辨識文字比對） |
+| `write_task` | 題目、可接受答案 | 同上（羅馬拼音轉假名後比對） |
 
-**資料工具（Worker 端執行）**
+**顯示（Worker 端 execute，同一回合可連續出；同時產生卡片）**
 | Tool | 用途 |
 |------|------|
-| `lookup_items` | 查課綱 item（例句、讀音），避免幻覺 |
-| `get_item_history` | 查某 item 過去作答紀錄 |
-| `save_note` | 新增/更新教師筆記 |
+| `show_today_plan` | 開場計畫卡（伺服器補上今日計畫資料） |
+| `show_probe_result` | 試探結果（會了 / 推論 / 今日任務），由伺服器依 attempts 計算 |
+| `show_word_card` / `show_kanji_card` / `show_grammar_card` | 教學卡（單字 / 漢字 / 文法） |
+| `show_table` | 比較或變化表（に/で、動詞變化…） |
+| `end_session` | 收尾卡 + 寫教師筆記，結束 Session |
+
+**知識（Worker 端 execute，學生看不到，見 07）**：`kb_outline`、`kb_node`、`kb_search`、`save_note`；選用 Claude 內建 `web_search`（`WEB_SEARCH=on`）。
+
+規格有、尚未做成工具的：`mini_dialog`（情境對話）。
 
 ### 5.3 作答紀錄是確定性的
-`present_quiz` 的 `answer_index` 存在伺服器端（question 存 DB 時），前端渲染時不顯示答案。作答 → Worker 判分 → 寫 `attempts` → 更新 FSRS → 再把結果當 tool result 給 Claude。**Claude 不負責記分**，只負責看結果教學。
+答案（`answer_index` / `answer_order` / 可接受答案）在 Claude 的 tool input 裡，前端作答前不顯示。作答 → Worker（`grading.ts`）依 tool input 判分、不信任前端送來的對錯 → 寫 `attempts`（tool call id 為 PK，重送不重複）→ 更新 FSRS → 以 `graded` 結果取代 tool output 給 Claude。**Claude 不負責記分**，只負責看結果教學。
 
 ### 5.4 模型設定
-- 模型：`claude-opus-5-5`（預設；`env.CLAUDE_MODEL` 可換）
-- `thinking: { type: "adaptive" }`、`output_config.effort: "low"`（對話回合，求速度）；`end_session` 摘要用 `medium`
+- 模型：`claude-sonnet-5-5`（預設，2026-11-30 從 Opus 5.5 調降以控制花費；`env.CLAUDE_MODEL` 可換，見 03 §9）
+- `thinking: { type: "adaptive" }`、`effort` 由 `CLAUDE_EFFORT` 決定（預設 `low`，對話回合求速度）
 - 串流（streaming）、prompt caching、server-side `fallbacks: "default"`（遇到 refusal 自動改用備援模型）
 
 ---
 
 ## 6. 出題品質控管
-1. **Strict schema**：選項必須 4 個、答案 index 合法、`item_ids` 必須存在於課綱。
-2. **範圍檢核**（Worker）：題幹中的漢字若超出 N5 漢字表 → 必須附振假名，否則要求重出。
-3. **題目重用**：同 item 有過好題（使用者沒回報問題、答對率合理）→ 偶爾直接重用舊題（也是間隔重複）。
-4. **回報**：卡片「這題有問題」→ 標記 `flagged`，不再重用，並寫入筆記讓 Claude 避開。
+1. **Schema**（已做）：zod 驗證 tool input，選項 3–4 個、答案 index 範圍、`item_ids` 1–3 個。
+2. **出題規格**（已做）：session context 帶入該題型的 L1 規格（題幹、干擾項設計，見 07）。
+3. **範圍檢核**（未實作）：題幹漢字超出 N5 漢字表又沒附振假名 → 要求重出。
+4. **題目重用**（未實作）：同 item 有過好題 → 偶爾直接重用舊題。
+5. **回報**（部分）：卡片「這題有問題」→ 標記 `flagged`；尚未回饋給 Claude 避開。
 
 ---
 

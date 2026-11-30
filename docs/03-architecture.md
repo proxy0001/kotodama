@@ -1,6 +1,7 @@
 # 03 · 技術架構
 
-> 狀態：Draft v0.1 ・ 2026-11-30
+> 狀態：v0.2（與程式同步）・ 2026-11-30
+> 標「（未實作）」的是規劃中、程式還沒有的部分，待辦見 05。
 
 ---
 
@@ -8,9 +9,9 @@
 
 ```
  ┌──────────── 手機 / 桌面瀏覽器 (PWA) ────────────┐
- │ React + assistant-ui + Tailwind/shadcn          │
- │  ├ useChatRuntime ── SSE (AI SDK UI stream) ──┐ │
- │  ├ Toolkit: QuizCard, WordCard, ...           │ │
+ │ React 19 + assistant-ui + Tailwind v4           │
+ │  ├ useChatRuntime ── AI SDK UI message stream ┐ │
+ │  ├ Tool UI: QuizCard, WordCard, ...           │ │
  │  ├ Web Speech: TTS(ja-JP) / STT(ja-JP)        │ │
  │  └ Service Worker (Workbox) 離線殼 + 卡片快取   │ │
  └───────────────────────────────────────────────┼─┘
@@ -18,25 +19,22 @@
  ┌──────────── Cloudflare Worker（單一）──────────▼─┐
  │ Static Assets  ← 前端 build                      │
  │ Hono API                                        │
- │  ├ /api/auth       通行碼 → 簽章 cookie          │
+ │  ├ /api/auth       Google 登入 → 簽章 cookie     │
  │  ├ /api/session    建立 Session、Planner         │
- │  ├ /api/chat       Claude 對話（串流 + tools）    │
+ │  ├ /api/chat/:id   Claude 對話（串流 + tools）    │
  │  ├ /api/cards      卡片查詢/篩選                  │
  │  ├ /api/map        地圖/進度                     │
- │  └ /api/stt        (備援) Workers AI Whisper     │
+ │  └ /api/profile    學習者設定                    │
  │ Learning Engine (純 TS，可單元測試)               │
- │  ├ planner.ts  ├ fsrs.ts  ├ grading.ts           │
- │ Cron: 每日 00:00 重算 due / 準備度                │
- └──┬───────────────┬──────────────────┬───────────┘
-    │               │                  │
- ┌──▼───┐   ┌───────▼────────┐   ┌─────▼──────┐
- │  D1  │   │ AI Gateway     │   │ Workers AI │
- │SQLite│   │ (log/限流/監控)  │   │ (STT/TTS 備援)│
- └──────┘   └───────┬────────┘   └────────────┘
-                    │
-              ┌─────▼──────┐
-              │ Claude API │ claude-opus-5-5
-              └────────────┘
+ │  └ engine/: outcome · srs(FSRS) · planner · readiness │
+ │ grading.ts（確定性判分）・ knowledge.ts（kb 工具）  │
+ └──┬──────────────────────────┬───────────────────┘
+    │                          │
+ ┌──▼───┐               ┌──────▼─────┐
+ │  D1  │               │ Claude API │ claude-sonnet-5-5（CLAUDE_MODEL）
+ │SQLite│               └────────────┘
+ └──────┘
+ （未實作）AI Gateway（用量/log）、Workers AI Whisper（STT 備援）
 ```
 
 ## 2. 技術選型
@@ -45,7 +43,7 @@
 |----|------|------|
 | 語言 | TypeScript（全端） | 前後端共用 schema |
 | 套件管理 | pnpm | 快、省空間 |
-| 前端 | Vite + React 19 + Tailwind v4 + shadcn/ui | assistant-ui 原生支援 shadcn |
+| 前端 | Vite + React 19 + Tailwind v4（primitives 自刻樣式，未用 shadcn） | assistant-ui primitives 無樣式，自己控制版面 |
 | Chat UI | `@assistant-ui/react` + `@assistant-ui/react-ai-sdk` | Tool UI、human-in-the-loop、dictation、speech |
 | PWA | `vite-plugin-pwa`（Workbox） | manifest + SW 自動產生 |
 | 日文輸入 | `wanakana` | 羅馬拼音 → 假名 |
@@ -53,10 +51,10 @@
 | 開發 | `@cloudflare/vite-plugin` | 一個 `vite dev` 同時跑前端與 workerd |
 | DB | **D1**（原生 SQL + `wrangler d1 migrations`） | 關聯式查詢適合卡片篩選；Time Travel 備份；表少不需要 ORM |
 | Agent harness | **Vercel AI SDK 7**（`ai` + `@ai-sdk/anthropic`）：`streamText` + tools + `isStepCount` | 原生 UI message stream，assistant-ui `useChatRuntime` 直接吃；Anthropic provider 支援 effort / adaptive thinking / cacheControl / fallbacks |
-| 課綱 | `content/n5/curriculum.json` 打包進 Worker | 靜態、版本控制；學習者狀態才進 D1 |
+| 課綱 | `content/n5/curriculum.json` 打包進 Worker 與前端 | 靜態、版本控制；學習者狀態才進 D1 |
 | 間隔重複 | `ts-fsrs` | FSRS 演算法，MIT |
 | 驗證 | `zod` | tool schema / API 驗證共用 |
-| 測試 | Vitest（引擎單元測試）+ `@cloudflare/vitest-pool-workers`（API）+ Playwright（關鍵流程 smoke） | |
+| 測試 | Vitest（engine、grading 單元測試）；API 測試與 Playwright smoke（未實作） | |
 
 ### ADR-001：為什麼不用 Durable Objects / Cloudflare Agents SDK
 單一使用者、對話是 request/response 串流，不需要 WebSocket 長連線或每人一個狀態物件。D1 查詢彈性較好（卡片多條件篩選）。**將來**做即時雙向語音或排程推播時再引入 DO。
@@ -90,61 +88,56 @@ kotodama/
 ├─ scripts/build-content.mjs  # sources → curriculum.json
 ├─ migrations/                # D1 schema
 ├─ src/
-│  ├─ shared/                 # types、zod schemas（tool I/O）、curriculum 載入
+│  ├─ shared/                 # types、zod schemas（tool I/O、設定）、共用常數、curriculum 載入
 │  ├─ worker/
-│  │  ├─ index.ts             # Hono：auth、session、chat、cards、map、profile
+│  │  ├─ index.ts             # Hono 路由：session、chat、cards、map、profile
+│  │  ├─ auth.ts              # Google OIDC + 允許名單；通行碼 fallback
 │  │  ├─ engine/              # outcome 矩陣、FSRS、planner、readiness（純函式、有測試）
 │  │  ├─ knowledge.ts         # L1/L2/L3 導航（kb_outline / kb_node / session 注入）
 │  │  ├─ grading.ts           # 作答判分、任務計算、寫 attempts/states/cards
-│  │  ├─ db.ts
+│  │  ├─ db.ts                # D1 存取
 │  │  └─ ai/                  # prompt、tools、chat（streamText）、mock
 │  └─ client/                 # React + assistant-ui
-│     ├─ components/Learn.tsx # Thread、Composer、tool 對應
+│     ├─ App.tsx              # 登入判斷、外殼（header / tab / sheet）
+│     ├─ components/          # Learn（Thread）、Login、MapSheet、SettingsSheet、Sheet
 │     ├─ components/tools/    # QuizCard、Teaching/Flow/Task cards
 │     ├─ components/cards/    # 卡片頁
-│     └─ lib/                 # api、speech（Web Speech）、jp（振假名）、prefs
+│     └─ lib/                 # api、speech（Web Speech）、jp（振假名）、prefs（設定）
 ├─ tests/                     # vitest：engine、grading
 └─ .github/workflows/ci.yml   # check → migrate → deploy
 ```
 
 ## 4. 資料模型（D1）
 
-> 實際 schema 以 `migrations/0001_init.sql` 為準（課綱不入庫；新增 `kb_edges_learned`、`usage`、`login_attempts`；messages 以 session 為單位存 UIMessage[]）。
+> 以 `migrations/*.sql` 為準。課綱不入庫（打包在程式裡），D1 只存學習者狀態與歷史。
 
 ```sql
--- 課綱
-units(id TEXT PK, ord INT, title TEXT, description TEXT)
-items(id TEXT PK, unit_id TEXT, type TEXT,         -- kana|kanji|vocab|grammar|skill
-      jp TEXT, reading TEXT, meaning_zh TEXT,
-      data JSON, prereqs JSON, ord INT)
-
 -- 學習者狀態
-item_states(item_id TEXT PK, status TEXT, mastery REAL,
-      stability REAL, difficulty REAL, due_at INT, reps INT, lapses INT,
-      last_confidence TEXT, last_seen_at INT, skills_seen JSON)
-learner_profile(id INT PK CHECK(id=1), daily_minutes INT, furigana_mode TEXT,
-      voice_mode INT, tts_rate REAL, exam_date TEXT, priority_unit TEXT)
-learner_notes(id TEXT PK, kind TEXT, content TEXT, item_ids JSON,
-      created_at INT, updated_at INT, active INT)
+item_states(item_id PK, status, mastery, due_at, reps, lapses,
+      last_outcome, last_seen_at, skills_seen JSON, fsrs JSON)   -- fsrs = ts-fsrs Card
+learner_profile(id=1, daily_minutes, furigana_mode, voice_mode, tts_rate,
+      priority_unit, start_level, exam_date)    -- 01 §7.5；start_level: auto|zero|kana
+learner_notes(id PK, kind, content, item_ids JSON, source, created_at, active)
+      -- kind: misconception|preference|strength|fact
+kb_edges_learned(id PK, from_id, rel, to_id, note, created_at)  -- rel: learner_confuses
 
 -- Session 與對話
-sessions(id TEXT PK, started_at INT, ended_at INT, plan JSON,
-      tasks JSON, summary TEXT, origin TEXT)     -- origin: daily|cards_review
-messages(id TEXT PK, session_id TEXT, role TEXT, parts JSON, created_at INT)
+sessions(id PK, date, origin, plan JSON, started_at, ended_at, summary)
+      -- origin: daily|cards_review；plan 內含凍結的 AI context
+messages(session_id PK, data JSON, updated_at)  -- 整個 session 的 UIMessage[]
 
--- 題目與作答
-questions(id TEXT PK, session_id TEXT, format TEXT, skill TEXT,
-      item_ids JSON, payload JSON, answer JSON, flagged INT, created_at INT)
-attempts(id TEXT PK, question_id TEXT, response JSON, correct INT,
-      confidence TEXT, outcome TEXT,             -- known|inferred|guessed|wrong|confident_wrong|unknown
-      latency_ms INT, created_at INT)
+-- 作答（tool call id 當 PK，重送不會重複記）
+attempts(id PK, session_id, kind, format, skill, purpose, item_ids JSON,
+      payload JSON, response JSON, correct, confidence, outcome, graded JSON, created_at)
+      -- kind: quiz|speak|write；outcome: known|inferred|guessed|wrong|confident_wrong|unknown
 
 -- 卡片
-cards(id TEXT PK, kind TEXT,                       -- question|concept|qa
-      question_id TEXT NULL, session_id TEXT, title TEXT, front JSON, back JSON,
-      skill TEXT, unit_id TEXT, last_outcome TEXT, tags JSON,
-      created_at INT, last_reviewed_at INT)
-CREATE INDEX cards_filter ON cards(skill, last_outcome, created_at);
+cards(id PK, kind, session_id, title, skill, item_ids JSON, tags JSON,
+      last_outcome, front JSON, back JSON, flagged, created_at)   -- kind: question|concept|qa
+
+-- 營運
+usage(date PK, turns)                           -- 每日回合數（花費上限）
+login_attempts(ip PK, fails, locked_until)      -- 通行碼模式防暴力
 ```
 
 預估容量：一天 1 Session ≈ 30 messages + 15 questions + 20 cards ≈ 100 KB → 一年 < 50 MB，遠低於 500 MB。
@@ -155,59 +148,61 @@ CREATE INDEX cards_filter ON cards(skill, last_outcome, created_at);
 
 | Method | Path | 說明 |
 |--------|------|------|
+| GET | `/api/health` | 健康檢查（不需登入） |
 | GET | `/api/auth/config` | 可用的登入方式 |
 | GET | `/api/auth/google/start` → `/callback` | Google 登入 |
 | POST | `/api/auth/login` | 通行碼（僅未設定 Google 時） |
 | POST | `/api/auth/logout` | 登出 |
-| POST | `/api/session` | 建立今日 Session（或回傳進行中的）→ `{ session_id, plan, opening_messages }` |
-| POST | `/api/chat` | assistant-ui 傳 `{ session_id, messages }` → SSE 串流 |
-| GET | `/api/sessions/:id/messages` | 恢復對話 |
-| GET | `/api/cards?skill=&outcome=&from=&to=&unit=&q=&cursor=` | 卡片列表 |
+| GET | `/api/me` | 目前登入者 |
+| POST | `/api/session` | `{ extra? }` → 今日 Session（沒有就跑 Planner 建立；`extra` = 已完成後再來一輪）→ `{ session, messages }` |
+| GET | `/api/session/:id` | 恢復某個 Session 的對話 |
+| POST | `/api/chat/:sessionId` | assistant-ui 傳 `{ messages }` → UI message stream |
+| GET | `/api/cards?kind=&skill=&outcome=&from=&to=&tag=&q=&cursor=` | 卡片列表（60 張一頁） |
 | POST | `/api/cards/review` | `{ card_ids }` → 建立 cards_review Session |
-| POST | `/api/questions/:id/flag` | 回報題目問題 |
+| POST | `/api/cards/:id/flag` | 回報這題有問題 |
 | GET | `/api/map` | 地圖、各單元 mastery、準備度 |
-| PATCH | `/api/profile` | 設定 |
-| POST | `/api/stt` | 音訊 → 文字（備援） |
+| GET / PATCH | `/api/profile` | 學習者設定（01 §7.5）；PATCH 用 `profilePatchSchema` 驗證，未知欄位或錯的值回 400 |
+| GET | `/api/known` | 已學會的 item（前端決定振假名） |
+| POST | `/api/stt` | 音訊 → 文字（備援，未實作） |
 
 ### 5.1 AI 主動開場怎麼做
-前端進入學習頁 → `POST /api/session` → 若今天沒有 Session，Worker 跑 Planner，並**由伺服器先送一個隱藏的「開始」user turn** 給 Claude，回應串流到前端。使用者看到的是 AI 先開口。
+前端進入學習頁 → `POST /api/session` → 若今天沒有 Session，Worker 跑 Planner 並凍結 AI context。前端拿到空對話後，自動送出一個隱藏的控制訊息 `START_TOKEN`（`⟨開始⟩`，`src/shared/types.ts`），Claude 收到就用 `show_today_plan` 開場。控制訊息（`⟨` 開頭）不顯示、不成卡。使用者看到的是 AI 先開口。
 
-### 5.2 `/api/chat` 流程
+### 5.2 `/api/chat/:sessionId` 流程
 ```
-1. 驗 cookie → 載入 session.plan、learner snapshot
-2. 若最後一則是 human tool 結果（作答）：
-     grading.ts 判分 → 寫 attempts、更新 item_states(FSRS)、upsert card
-     → 用「伺服器判分結果」取代前端送來的 tool result 內容
-3. 組 Claude 請求：
-     system = [固定角色 (cache)] + [課綱摘要 (cache)]
-     messages = 歷史 + mid-conversation system（plan/snapshot，只在開場加一次）
-     tools = 全部工具（strict schema）
-4. client.messages.stream(...) → 轉 UI message stream → 回前端
-5. 遇到 backend/資料工具（lookup_items、complete_task、end_session…）→ Worker 執行 → 續跑
-   遇到 human/display 工具 → 串流結束，等前端 addResult
-6. 存 messages；display/題目工具同時產生 cards
+1. 驗 cookie；每日回合數 +1，超過 DAILY_TURN_LIMIT → 429
+2. grading.gradeMessages：找出前端剛回答的 human tool（present_quiz / speak_task / write_task）
+     → 依 tool input 的答案判分（不信任前端的對錯）→ 寫 attempts、更新 item_states(FSRS)、upsert card
+     → 用伺服器判分結果（graded）取代 tool output；第一次判分後凍結，讓歷史 byte-stable
+3. streamText（Vercel AI SDK 7）：
+     instructions = [TEACHER_PROMPT (cache)] + [session context (cache，建立 session 時凍結)]
+     messages = convertToModelMessages(歷史)
+     tools = 顯示/後端/kb 工具（有 execute，同一回合內繼續）+ human 工具（沒有 execute，回合結束等作答）
+     stopWhen = isStepCount(10)；effort / adaptive thinking / fallbacks: "default"
+4. toUIMessageStream → 前端；onEnd 存 messages，若是學生自由提問 → 產生 Q&A 卡
+5. 前端作答後 sendAutomaticallyWhen 自動送下一輪（只在 human tool 有結果時，避免迴圈）
 ```
 
 ---
 
 ## 6. 前端重點
 
-- **Runtime**：`useChatRuntime({ api: "/api/chat", sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls, adapters: { speech: JaSpeechAdapter, dictation: JaDictationAdapter } })`
-- **自訂 speech adapter**：包 `speechSynthesis`，設定 `lang="ja-JP"`、選日文 voice、`rate=0.8`；只朗讀日文片段（tool 結構化資料中的 `jp` 欄位）。
-- **Display tools 自動完成**：display 類工具在 render 時立即 `addResult({shown:true})`，讓 AI 可以連續出多張卡。
-- **振假名**：`<Ruby jp="公園" reading="こうえん" />`；依 `furigana_mode` + item_states 決定是否顯示。
-- **觸覺 / 動效**：Framer Motion（或 CSS transitions，若 bundle 太大）。
+- **Runtime**：`useChatRuntime({ id, messages, transport: new DefaultChatTransport({ api: `/api/chat/${id}` }), sendAutomaticallyWhen: shouldContinue })`；`shouldContinue` 只在最後一步含 human tool 且都有結果時才自動送出。
+- **語音**：`lib/speech.ts` 包 `speechSynthesis` / `SpeechRecognition`，`lang="ja-JP"`、選日文 voice、rate 依設定；只朗讀日文片段（tool 結構化資料中的日文欄位）。
+- **Display tools**：在 Worker 端 `execute`（回傳 `{ shown: true }` 或伺服器計算的資料），同一回合可以連續出多張卡，不需前端回應。
+- **振假名**：日文以 Seg（`{ t, r?, u? }`）結構傳遞，`lib/jp.tsx` 渲染 `<ruby>`；依 `furigana_mode` + `/api/known` 決定是否顯示。
+- **觸覺 / 動效**：CSS transitions + `navigator.vibrate`，不引入動畫套件。
 
 ## 7. PWA
 - `manifest.webmanifest`：name、icons（192/512/maskable）、`display: standalone`、`theme_color #1F3A5F`、`lang: zh-TW`。
-- SW：App shell precache；`/api/cards` 用 StaleWhileRevalidate；`/api/chat` NetworkOnly。
+- SW（`vite.config.ts`）：App shell precache；`/api/cards` 用 NetworkFirst（最近 50 個回應）；Google Fonts CacheFirst；其他 `/api/*` 不快取。
 - iOS：`apple-touch-icon`、`apple-mobile-web-app-capable`、safe-area insets。
 
 ## 8. 安全
 - Secrets 只放 Worker secrets / GitHub secrets，不進 repo。
 - `/api/*` 全部要 session cookie（Google 允許名單）；通行碼模式登入 5 次失敗鎖 15 分鐘。
-- **花費保護**：每日 Claude 呼叫上限（`DAILY_TURN_LIMIT`，預設 150 回合），超過回 429 並在 UI 顯示「今天的額度用完了」；Anthropic Console 另設月度 spend limit；AI Gateway 開 rate limit。
-- CSP：只允許自身網域 + Google Fonts。
+- **花費保護**：每日 Claude 呼叫上限（`DAILY_TURN_LIMIT`，預設 150 回合），超過回 429；Anthropic Console 另設月度 spend limit。（未實作）AI Gateway rate limit。
+- （未實作）CSP：只允許自身網域 + Google Fonts。
 
 ## 9. 成本估算（每天 1 次 12 分鐘 Session）
 
@@ -215,9 +210,9 @@ CREATE INDEX cards_filter ON cards(skill, last_outcome, created_at);
 
 | 模型 | 單價 (in / out / cache read，每百萬 tokens) | 每次 Session | 每月（30 次） |
 |------|-------------------------------------------|-------------|--------------|
-| **Claude Opus 5.5（預設）** | $4 / $20 / $0.20 | ≈ $0.6 | ≈ **$18** |
-| Claude Sonnet 5.5 | $2 / $10 / $0.10 | ≈ $0.3 | ≈ $9 |
-| Claude Haiku 5.5 | $0.10 / $0.50 | ≈ $0.02 | ≈ $0.5 |
+| Claude Opus 5.5 | $4 / $20 / $0.20 | ≈ $0.6 | ≈ $18 |
+| **Claude Sonnet 5.5（預設）** | $2 / $10 / $0.10 | ≈ $0.3 | ≈ **$9** |
+| Claude Haiku 5.5 | $0.10 / $0.50 / $0.01 | ≈ $0.02 | ≈ $0.5 |
 
 Cloudflare 部分：免費方案內，$0。
-模型可隨時用 `CLAUDE_MODEL` 環境變數切換；要不要換成較便宜的模型由你決定（Opus 教學品質最好，Haiku 便宜很多但出題/講解品質需實測）。上線後用 AI Gateway 看實際用量再調整。
+**預設 Sonnet 5.5**（2026-11-30 決定：Opus 花費太高）。模型由 `wrangler.jsonc` 的 `CLAUDE_MODEL` 決定，改完 push 即生效。再往下可換 Haiku 5.5（約 1/20 花費），但出題與講解品質要實測；且 Haiku 沒有伺服器端 refusal fallback，換之前要把 `chat.ts` 的 `fallbacks` 拿掉。上線後看 Anthropic Console 的實際用量再調整。

@@ -2,6 +2,7 @@
 // Fallback: single passcode — only when Google isn't configured (local dev / mock).
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { User } from "../shared/types";
 import type { Env } from "./db";
 
 const SESSION = "kd_session";
@@ -9,11 +10,6 @@ const OAUTH = "kd_oauth";
 const DAY = 86400_000;
 const enc = new TextEncoder();
 
-export interface User {
-  email: string;
-  name?: string;
-  picture?: string;
-}
 
 const b64url = (buf: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(buf as ArrayBuffer))).replace(/[+/=]/g, (c) => ({ "+": "-", "/": "_", "=": "" })[c]!);

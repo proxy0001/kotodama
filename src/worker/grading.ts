@@ -3,6 +3,7 @@ import { toHiragana } from "wanakana";
 import { ITEMS, itemLabel } from "../shared/curriculum";
 import {
   FORMAT_SKILL,
+  HUMAN_TOOLS,
   quizInputSchema,
   quizResultSchema,
   speakInputSchema,
@@ -17,8 +18,6 @@ import {
 import { classify, needsTeaching, ratingFor, teachPriority } from "./engine/outcome";
 import { applyReview, assumeKnown, newState, type ItemState } from "./engine/srs";
 import { insertCardStmt, upsertStateStmt, type AttemptRow } from "./db";
-
-export const HUMAN_TOOLS = ["present_quiz", "speak_task", "write_task"] as const;
 
 export const segText = (segs: Seg[] | undefined) => (segs ?? []).map((s) => s.t).join("");
 const segKana = (segs: Seg[]) => toHiragana(segs.map((s) => s.r ?? s.t).join(""));

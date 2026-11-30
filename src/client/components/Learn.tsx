@@ -9,6 +9,7 @@ import {
 import { useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import { DefaultChatTransport, isToolUIPart, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { HUMAN_TOOLS, isControlText, START_TOKEN } from "../../shared/types";
 import { api, type PublicSession } from "../lib/api";
 import { MicIcon } from "../lib/jp";
 import { usePrefs } from "../lib/prefs";
@@ -18,8 +19,7 @@ import { ProbeResult, SessionSummary, TaskBar, TodayPlan } from "./tools/FlowCar
 import { SpeakTask, WriteTask } from "./tools/TaskCards";
 import { GrammarCard, KanjiCard, TableCard, WordCard } from "./tools/TeachingCards";
 
-export const START = "⟨開始⟩";
-const HUMAN = new Set(["present_quiz", "speak_task", "write_task"]);
+const HUMAN = new Set<string>(HUMAN_TOOLS);
 
 /** auto-continue only after the student answered a human tool (never loops on server tools) */
 function shouldContinue({ messages }: { messages: UIMessage[] }) {
@@ -71,7 +71,7 @@ function ChatSession({ session, messages, onExtra }: Loaded & { onExtra: () => v
   useEffect(() => {
     if (!started.current && messages.length === 0) {
       started.current = true;
-      runtime.thread.append({ role: "user", content: [{ type: "text", text: START }] });
+      runtime.thread.append({ role: "user", content: [{ type: "text", text: START_TOKEN }] });
     }
   }, []);
 
@@ -157,7 +157,7 @@ function UserMessage() {
       .map((p) => p.text)
       .join(""),
   );
-  if (!text || text.startsWith("⟨")) return null;
+  if (!text || isControlText(text)) return null;
   return (
     <MessagePrimitive.Root className="my-3 flex justify-end">
       <div className="max-w-[80%] rounded-2xl rounded-br-md bg-ink px-4 py-2 text-paper">

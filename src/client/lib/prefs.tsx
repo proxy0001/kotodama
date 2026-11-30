@@ -1,12 +1,14 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { daysToExam, type Profile } from "../../shared/types";
 import { api } from "./api";
 
-export interface Prefs {
-  furigana_mode: "all" | "unlearned" | "none";
-  voice_mode: number;
-  tts_rate: number;
-  daily_minutes: number;
-  priority_unit: string | null;
+export type Prefs = Profile;
+
+/** days until the exam from the learner's local today; null if unset or past */
+export function daysUntil(examDate: string | null): number | null {
+  const d = new Date();
+  const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return daysToExam(local, examDate);
 }
 
 interface PrefsCtx {
@@ -16,7 +18,7 @@ interface PrefsCtx {
   refreshKnown: () => void;
 }
 
-const defaults: Prefs = { furigana_mode: "unlearned", voice_mode: 0, tts_rate: 0.8, daily_minutes: 12, priority_unit: null };
+const defaults: Prefs = { furigana_mode: "unlearned", voice_mode: 0, tts_rate: 0.8, daily_minutes: 12, priority_unit: null, start_level: "auto", exam_date: null };
 const Ctx = createContext<PrefsCtx>({ prefs: defaults, knownKanji: new Set(), update: () => {}, refreshKnown: () => {} });
 
 export function PrefsProvider({ children }: { children: ReactNode }) {

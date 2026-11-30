@@ -8,12 +8,13 @@
 - 「教什麼、何時考」由 `src/worker/engine/`（純函式、有測試）決定；「怎麼考、怎麼教」交給 Claude。
 - 作答判分與記錄是確定性的，在 Worker 完成，不交給 LLM。
 - AI 透過 tools 驅動 UI；純文字訊息保持簡短。
+- 前後端共用的型別、zod schema、常數（`START_TOKEN`、`HUMAN_TOOLS`、`profilePatchSchema`…）只放 `src/shared/`，不要兩邊各寫一份。
 - 說明文字用繁體中文；日文內容結構化（含讀音），由前端渲染振假名。
 
 - 工具對學生隱形：kb / web / note 工具在前端無 UI，AI 不描述自己在做什麼（docs/01 原則 9）。
 
 ## Claude / harness
-- Vercel AI SDK 7 + `@ai-sdk/anthropic`（docs/03 ADR-002）；模型由 `CLAUDE_MODEL` 決定（預設 `claude-opus-5-5`，`mock` = 本機腳本模型）。
+- Vercel AI SDK 7 + `@ai-sdk/anthropic`（docs/03 ADR-002）；模型由 `CLAUDE_MODEL` 決定（預設 `claude-sonnet-5-5`，`mock` = 本機腳本模型；換模型先看 docs/03 §9）。
 - adaptive thinking、effort、streaming、prompt caching（兩段 system：固定教學法 + 每 session 凍結的 context）、`fallbacks: "default"`。
 - 每回合最多一個需作答工具；即時進度掛在最新 tool output 的 `graded` 上，不改快取前綴。
 

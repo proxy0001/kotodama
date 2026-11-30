@@ -3,6 +3,7 @@ import { Rating } from "ts-fsrs";
 import { ITEMS, UNITS } from "../src/shared/curriculum";
 import { classify, needsTeaching, ratingFor } from "../src/worker/engine/outcome";
 import { buildPlan } from "../src/worker/engine/planner";
+import { daysToExam } from "../src/shared/types";
 import { applyReview, assumeKnown, newState, type ItemState } from "../src/worker/engine/srs";
 import { buildMap } from "../src/worker/engine/readiness";
 
@@ -77,6 +78,51 @@ describe("planner", () => {
     const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "d", scopeItemIds: ids });
     expect(plan.mode).toBe("cards_review");
     expect(plan.probe.map((p) => p.item_id)).toEqual(ids);
+  });
+
+  // docs/02 §4.1 — start_level setting
+  it("start_level=zero skips placement and starts hiragana from the top", () => {
+    const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30", startLevel: "zero" });
+    expect(plan.mode).toBe("normal");
+    expect(plan.focus_unit).toBe("U00");
+    const hira = ITEMS.filter((i) => i.unit === "U00").sort((a, b) => a.ord - b.ord);
+    expect(plan.probe[0].item_id).toBe(hira[0].id);
+  });
+
+  it("start_level=kana skips kana entirely on a fresh learner", () => {
+    const plan = buildPlan({ items: ITEMS, states: new Map(), now: NOW, date: "2026-11-30", startLevel: "kana" });
+    expect(plan.mode).toBe("normal");
+    const types = plan.probe.map((p) => ITEMS.find((i) => i.id === p.item_id)!.type);
+    expect(types).not.toContain("kana");
+    expect(types).toContain("grammar");
+  });
+
+  // docs/02 §4.2 — exam date / cram
+  it("daysToExam handles unset, past and future dates", () => {
+    expect(daysToExam("2026-11-30", null)).toBeNull();
+    expect(daysToExam("2026-11-30", "2026-11-29")).toBeNull();
+    expect(daysToExam("2026-11-30", "2026-11-30")).toBe(0);
+    expect(daysToExam("2026-11-30", "2026-12-07")).toBe(7);
+  });
+
+  it("within 14 days of the exam, at most 1 new item and reviews fill the rest", () => {
+    const states = new Map<string, ItemState>();
+    for (const it of ITEMS.filter((i) => i.type === "kana")) states.set(it.id, assumeKnown(newState(it.id, NOW), NOW));
+    for (const v of ITEMS.filter((i) => i.type === "vocab").slice(0, 5))
+      states.set(v.id, applyReview(newState(v.id, NOW - 5 * DAY), Rating.Again, "wrong", "goi", NOW - 5 * DAY));
+    const far = buildPlan({ items: ITEMS, states, now: NOW, date: "2026-11-30", examDate: "2027-07-05" });
+    const cram = buildPlan({ items: ITEMS, states, now: NOW, date: "2026-11-30", examDate: "2026-12-10" });
+    expect(far.days_to_exam).toBe(217);
+    expect(cram.days_to_exam).toBe(10);
+    expect(cram.probe.filter((p) => p.reason === "new").length).toBeLessThanOrEqual(1);
+    expect(cram.probe.filter((p) => p.reason === "due").length).toBeGreaterThan(far.probe.filter((p) => p.reason === "due").length);
+  });
+
+  it("cram mode with nothing to review still fills the probe with new items", () => {
+    const states = new Map<string, ItemState>();
+    for (const it of ITEMS.filter((i) => i.type === "kana")) states.set(it.id, assumeKnown(newState(it.id, NOW), NOW));
+    const plan = buildPlan({ items: ITEMS, states, now: NOW, date: "2026-11-30", examDate: "2026-12-01" });
+    expect(plan.probe.length).toBe(4);
   });
 
   it("kana-free vocab never gets a kanji-reading format", () => {

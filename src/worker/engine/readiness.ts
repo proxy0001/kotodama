@@ -1,12 +1,5 @@
-import type { Item, Unit } from "../../shared/types";
+import type { Item, MapView, Unit } from "../../shared/types";
 import type { ItemState } from "./srs";
-
-export interface MapView {
-  readiness: number; // 0..1
-  estimated_score: number; // /180
-  units: { id: string; title: string; description: string; progress: number; seen: number; total: number }[];
-  pools: { type: Item["type"]; label: string; progress: number; seen: number; total: number }[];
-}
 
 const POOL_LABEL: Record<Item["type"], string> = { kana: "假名", kanji: "漢字", vocab: "語彙", grammar: "文法" };
 

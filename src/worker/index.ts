@@ -1,6 +1,7 @@
 import { Hono } from "hono";
-import { auth, requireUser, type User } from "./auth";
+import { auth, requireUser } from "./auth";
 import { ITEM_BY_ID, ITEMS, UNITS } from "../shared/curriculum";
+import { profilePatchSchema, type User } from "../shared/types";
 import { buildPlan } from "./engine/planner";
 import { buildMap } from "./engine/readiness";
 import { buildSessionContext, handleChat } from "./ai/chat";
@@ -40,11 +41,13 @@ async function newSession(env: Env, origin: SessionRow["origin"], scopeItemIds?:
     date: today(env, now),
     minutes: profile?.daily_minutes,
     priorityUnit: profile?.priority_unit,
+    startLevel: profile?.start_level,
+    examDate: profile?.exam_date,
     scopeItemIds,
     recentSkillCounts: skillCounts,
   });
   const session: SessionRow = { id: uid(), date: plan.date, origin, plan, started_at: now, ended_at: null, summary: null };
-  (session.plan as any).context = await buildSessionContext(env, session);
+  session.plan.context = await buildSessionContext(env, session);
   await createSession(env.DB, session);
   return session;
 }
@@ -129,12 +132,12 @@ app.get("/api/map", async (c) => {
 
 app.get("/api/profile", async (c) => c.json(await getProfile(c.env.DB)));
 app.patch("/api/profile", async (c) => {
-  const b = await c.req.json<Record<string, unknown>>();
-  const allowed = ["daily_minutes", "furigana_mode", "voice_mode", "tts_rate", "priority_unit"];
-  const keys = Object.keys(b).filter((k) => allowed.includes(k));
-  if (keys.length)
-    await c.env.DB.prepare(`UPDATE learner_profile SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=1`)
-      .bind(...keys.map((k) => b[k] as any))
+  const parsed = profilePatchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid profile" }, 400);
+  const entries = Object.entries(parsed.data);
+  if (entries.length)
+    await c.env.DB.prepare(`UPDATE learner_profile SET ${entries.map(([k]) => `${k}=?`).join(",")} WHERE id=1`)
+      .bind(...entries.map(([, v]) => v ?? null))
       .run();
   return c.json(await getProfile(c.env.DB));
 });

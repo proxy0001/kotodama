@@ -1,16 +1,16 @@
 # 04 · CI/CD：更新就上線
 
-> 狀態：Draft v0.1 ・ 2026-11-30
+> 狀態：v0.2（與程式同步）・ 2026-11-30
 
 ## 1. 流程
 
 ```
-feature branch ──PR──► CI: typecheck · lint · unit test · build
-                         └► Preview：wrangler versions upload → 預覽網址留言在 PR
-main (merge/push) ──► CI 全綠 ──► D1 migrations apply (remote) ──► wrangler deploy ──► smoke test
+PR ──► check: typecheck · unit test · build
+main (merge/push) ──► check 全綠 ──► D1 migrations apply (remote) ──► wrangler deploy ──► smoke test (/api/health)
 ```
 
-- 單一環境 `production`（個人用，不另開 staging）；PR preview 用 Workers **versions**（不切流量），共用同一個 D1 → **preview 禁止寫入 migration**，只在 main 執行。
+- 單一環境 `production`（個人用，不另開 staging）。migration 只在 main 執行。
+- （未實作）PR preview：`wrangler versions upload` 產生預覽網址；共用同一個 D1，所以 preview 不得跑 migration。
 - 個人開發也可直接 push main → 自動上線（符合「更新就上線」）。
 
 ## 2. GitHub Actions
@@ -39,14 +39,13 @@ deploy job：
 
 部署開關：repo **Variables** 設 `DEPLOY_ENABLED=true` 後，push main 才會部署（Cloudflare 設定好之前只跑檢查）。選用 `APP_URL` 讓部署後做 health check。
 
-Worker runtime secrets（`ANTHROPIC_API_KEY`、`APP_PASSCODE`、`SESSION_SECRET`）用 `wrangler secret put` **手動設定一次**，不經 CI，降低外洩面。
+Worker runtime secrets（`ANTHROPIC_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ALLOWED_EMAILS`、`SESSION_SECRET`）用 `wrangler secret put` **手動設定一次**，不經 CI，降低外洩面。
 
 ## 3. 需要的 Cloudflare API Token 權限
 用「Edit Cloudflare Workers」範本建立，並確認包含：
 - Account › Workers Scripts: Edit
 - Account › D1: Edit
-- Account › Workers AI: Read（若用 STT 備援）
-- Account › AI Gateway: Edit（選用）
+- （之後若做 STT 備援 / AI Gateway 再加）Workers AI: Read、AI Gateway: Edit
 - Account › Account Settings: Read
 
 ## 4. 版本與回滾
