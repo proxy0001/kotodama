@@ -82,7 +82,7 @@ Web Speech API 免費、零延遲上傳；iOS PWA 若 STT 不穩，fallback 到 
 ## 3. 專案結構
 
 ```
-jlpt/
+kotodama/
 ├─ docs/                      # SDD 規格
 ├─ content/
 │  ├─ sources/                # 原始資料（vocab csv、kanji json、自編文法/藍圖/關係邊）

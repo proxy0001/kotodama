@@ -20,7 +20,7 @@ pnpm content                          # 修改 content/sources/* 後重建 curri
 
 ```bash
 pnpm exec wrangler login
-pnpm exec wrangler d1 create jlpt      # 把 database_id 填進 wrangler.jsonc
+pnpm exec wrangler d1 create kotodama      # 把 database_id 填進 wrangler.jsonc
 pnpm exec wrangler secret put ANTHROPIC_API_KEY
 pnpm exec wrangler secret put GOOGLE_CLIENT_ID
 pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET

@@ -11,8 +11,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "jlpt",
-      "database_id": "931717d8-d861-4f9f-bd54-e383e583296e",
+      "database_name": "kotodama",
+      "database_id": "b9227a43-ad00-4987-b655-f47f8d7c6c3b",
       "migrations_dir": "migrations"
     }
   ],

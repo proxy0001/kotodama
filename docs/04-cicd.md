@@ -29,7 +29,7 @@ jobs:
 deploy job：
 ```yaml
       - pnpm build
-      - npx wrangler d1 migrations apply jlpt --remote
+      - npx wrangler d1 migrations apply kotodama --remote
       - npx wrangler deploy
       - curl -f $APP_URL/api/health   # 設定 repo variable APP_URL 才會跑
     env:

@@ -6,7 +6,7 @@
 
 | # | 項目 | 怎麼取得 | 給我的方式 |
 |---|------|---------|-----------|
-| 1 | **GitHub repo** | 在 GitHub 建一個空 repo（建議 private），例如 `jlpt` | 告訴我 repo 名稱，或在本機執行 `git remote add origin ...` |
+| 1 | **GitHub repo** | 在 GitHub 建一個空 repo（建議 private），例如 `kotodama` | 告訴我 repo 名稱，或在本機執行 `git remote add origin ...` |
 | 2 | **Cloudflare 帳號**（Free） | dash.cloudflare.com 註冊 | — |
 | 3 | **Cloudflare Account ID** | Dashboard 右側欄 / Workers 頁 | 放進 GitHub secret `CLOUDFLARE_ACCOUNT_ID` |
 | 4 | **Cloudflare API Token** | My Profile → API Tokens → 範本「Edit Cloudflare Workers」+ 加 D1 Edit（04 §3） | 放進 GitHub secret `CLOUDFLARE_API_TOKEN`（**不要貼在對話裡**） |
