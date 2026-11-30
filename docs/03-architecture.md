@@ -180,6 +180,8 @@ login_attempts(ip PK, fails, locked_until)      -- 通行碼模式防暴力
      tools = 顯示/後端/kb 工具（有 execute，同一回合內繼續）+ human 工具（沒有 execute，回合結束等作答）
      stopWhen = isStepCount(10)；effort / adaptive thinking / fallbacks: "default"
 4. toUIMessageStream → 前端；onEnd 存 messages，若是學生自由提問 → 產生 Q&A 卡
+     失敗的回合（沒有任何內容的 assistant 訊息）不存，送給 Claude 前也濾掉（`dropEmptyAssistant`），
+     否則空內容會讓之後每一輪都被 Claude 拒絕
 5. 前端作答後 sendAutomaticallyWhen 自動送下一輪（只在 human tool 有結果時，避免迴圈）
 ```
 

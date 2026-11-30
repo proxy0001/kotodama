@@ -33,3 +33,10 @@ export function classifyChatError(err: unknown): ChatErrorCode {
 }
 
 export const chatErrorText = (err: unknown) => CHAT_ERRORS[classifyChatError(err)].text;
+
+/** a failed turn leaves an assistant message with no content; Claude rejects empty content, so drop them */
+export function dropEmptyAssistant<M extends { role: string; parts?: { type: string; text?: string }[] }>(messages: M[]): M[] {
+  return messages.filter(
+    (m) => m.role !== "assistant" || (m.parts ?? []).some((p) => p.type !== "step-start" && (p.type !== "text" || !!p.text?.trim())),
+  );
+}

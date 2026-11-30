@@ -12,7 +12,7 @@ import { CHAT_ERRORS, CRAM_DAYS, isControlText, type Profile, type SessionPlan }
 import { bumpUsage, getProfile, insertCardStmt, loadLearnedEdges, loadNotes, loadStates, saveMessages, sessionAttempts, today, uid, type Env, type SessionRow } from "../db";
 import { gradeMessages } from "../grading";
 import { sessionKnowledge } from "../knowledge";
-import { chatErrorText } from "./errors";
+import { chatErrorText, dropEmptyAssistant } from "./errors";
 import { TEACHER_PROMPT, sessionContextBlock } from "./prompt";
 import { buildTools } from "./tools";
 
@@ -56,7 +56,7 @@ function modeHint(plan: SessionPlan, profile: Profile | null, firstContact: bool
 
 export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, session: SessionRow) {
   const body = (await req.json()) as { messages: UIMessage[] };
-  const messages = body.messages ?? [];
+  const messages = dropEmptyAssistant(body.messages ?? []);
   const now = Date.now();
 
   const limit = Number(env.DAILY_TURN_LIMIT ?? 150);
@@ -110,7 +110,7 @@ export async function handleChat(req: Request, env: Env, waitUntil: (p: Promise<
       },
       onEnd: ({ messages: finalMessages }) => {
         const p = (async () => {
-          await saveMessages(env.DB, session.id, finalMessages);
+          await saveMessages(env.DB, session.id, dropEmptyAssistant(finalMessages));
           // free-text question from the student → Q&A card
           if (last?.role === "user" && userText && !isControlText(userText)) {
             const answer = textOf(finalMessages[finalMessages.length - 1]);

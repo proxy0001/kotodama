@@ -2,7 +2,7 @@
 import { APICallError, RetryError } from "ai";
 import { describe, expect, it } from "vitest";
 import { CHAT_ERRORS, isRetryableChatError } from "../src/shared/types";
-import { chatErrorText, classifyChatError } from "../src/worker/ai/errors";
+import { chatErrorText, classifyChatError, dropEmptyAssistant } from "../src/worker/ai/errors";
 
 const apiErr = (statusCode: number, type: string, message: string) =>
   new APICallError({
@@ -34,5 +34,20 @@ describe("chat error classification", () => {
     expect(isRetryableChatError(CHAT_ERRORS.credit.text)).toBe(false);
     expect(isRetryableChatError(CHAT_ERRORS.daily_limit.text)).toBe(false);
     expect(isRetryableChatError(CHAT_ERRORS.overloaded.text)).toBe(true);
+  });
+});
+
+describe("failed turns don't poison the history", () => {
+  it("drops assistant messages with no real content, keeps everything else", () => {
+    const msgs = [
+      { role: "user", parts: [{ type: "text", text: "⟨開始⟩" }] },
+      { role: "assistant", parts: [] },
+      { role: "assistant", parts: [{ type: "step-start" }, { type: "text", text: "  " }] },
+      { role: "user", parts: [{ type: "text", text: "hello" }] },
+      { role: "assistant", parts: [{ type: "step-start" }, { type: "tool-present_quiz" }] },
+      { role: "assistant", parts: [{ type: "text", text: "好！" }] },
+    ];
+    const kept = dropEmptyAssistant(msgs);
+    expect(kept.map((m) => m.role)).toEqual(["user", "user", "assistant", "assistant"]);
   });
 });
